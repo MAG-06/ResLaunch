@@ -1,0 +1,290 @@
+//! `Vigilante` con una foto de procesos (`CreateToolhelp32Snapshot`).
+//!
+//! - No abre ningún proceso (ni `OpenProcess`): funciona aunque el juego
+//!   corra como admin o con anticheat, y no lo toca.
+//! - `sigue_vivo` compara pid **y** nombre, para no confundir un pid
+//!   reciclado por otro proceso.
+//! - Nombres sin importar mayúsculas (`dominio::mismo_proceso`).
+//! - Si la foto falla (al crearla, en `Process32FirstW` o a mitad de camino)
+//!   se avisa en stderr: `[vigilante] la foto de procesos falló: …`. Para la
+//!   vigilancia sigue siendo "no está" (o lo que se alcanzó a leer).
+
+use std::mem::size_of;
+
+use ::windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES};
+use ::windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+
+use super::desde_wide;
+use crate::dominio::mismo_proceso;
+use crate::puertos::Vigilante;
+
+/// Tope de seguridad para el bucle de la foto.
+const MAX_PROCESOS: usize = 100_000;
+/// Cuántos "parecidos" se listan en el diagnóstico.
+const MAX_PARECIDOS: usize = 10;
+
+#[derive(Default)]
+pub struct VigilanteWindows;
+
+impl VigilanteWindows {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Vigilante for VigilanteWindows {
+    fn buscar(&self, nombre: &str) -> Option<u32> {
+        elegir(&foto_de_procesos(), nombre)
+    }
+
+    fn sigue_vivo(&self, pid: u32, nombre: &str) -> bool {
+        esta_vivo(&foto_de_procesos(), pid, nombre)
+    }
+
+    fn diagnostico(&self, nombre: &str) -> String {
+        describir(&foto_de_procesos(), nombre)
+    }
+}
+
+/// Un paso al recorrer la foto.
+enum Paso {
+    Proceso(u32, String),
+    /// `ERROR_NO_MORE_FILES`: se terminó bien.
+    Fin,
+    Fallo(String),
+}
+
+/// `(pid, nombre del exe)` de cada proceso. Si la foto falla, lista vacía
+/// (o parcial) y aviso en stderr.
+fn foto_de_procesos() -> Vec<(u32, String)> {
+    // SAFETY: sin punteros; devuelve un handle que se cierra abajo.
+    let foto = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
+        Ok(foto) => foto,
+        Err(error) => {
+            registrar!("[vigilante] la foto de procesos falló: CreateToolhelp32Snapshot: {error}");
+            return Vec::new();
+        }
+    };
+
+    let mut entrada = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let lista = recolectar(|primera| {
+        // SAFETY: `foto` es un handle válido y `entrada` tiene `dwSize` puesto.
+        let resultado = unsafe {
+            if primera {
+                Process32FirstW(foto, &mut entrada)
+            } else {
+                Process32NextW(foto, &mut entrada)
+            }
+        };
+        match resultado {
+            Ok(()) => Paso::Proceso(entrada.th32ProcessID, desde_wide(&entrada.szExeFile)),
+            Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => Paso::Fin,
+            Err(error) => {
+                let llamada = if primera {
+                    "Process32FirstW"
+                } else {
+                    "Process32NextW"
+                };
+                Paso::Fallo(format!("{llamada}: {error}"))
+            }
+        }
+    });
+
+    // SAFETY: `foto` es nuestro y no se usa después.
+    if let Err(error) = unsafe { CloseHandle(foto) } {
+        registrar!("[vigilante] no se pudo cerrar la foto: {error}");
+    }
+    lista
+}
+
+// ---------- Funciones puras (se prueban sin WinAPI) ----------
+
+/// Recorre la foto con `siguiente(primera)` hasta `Fin`, un `Fallo` o el tope.
+/// Un fallo se avisa en stderr y se devuelve lo leído hasta ahí.
+fn recolectar(mut siguiente: impl FnMut(bool) -> Paso) -> Vec<(u32, String)> {
+    let mut lista = Vec::new();
+    loop {
+        if lista.len() >= MAX_PROCESOS {
+            registrar!("[vigilante] la foto de procesos falló: más de {MAX_PROCESOS} procesos");
+            return lista;
+        }
+        match siguiente(lista.is_empty()) {
+            Paso::Proceso(pid, nombre) => lista.push((pid, nombre)),
+            Paso::Fin => {
+                if lista.is_empty() {
+                    registrar!("[vigilante] la foto de procesos falló: vino vacía");
+                }
+                return lista;
+            }
+            Paso::Fallo(detalle) => {
+                registrar!(
+                    "[vigilante] la foto de procesos falló: {detalle} (se leyeron {} procesos)",
+                    lista.len()
+                );
+                return lista;
+            }
+        }
+    }
+}
+
+fn elegir(procesos: &[(u32, String)], nombre: &str) -> Option<u32> {
+    procesos
+        .iter()
+        .find(|(_, exe)| mismo_proceso(exe, nombre))
+        .map(|(pid, _)| *pid)
+}
+
+fn esta_vivo(procesos: &[(u32, String)], pid: u32, nombre: &str) -> bool {
+    procesos
+        .iter()
+        .any(|(otro, exe)| *otro == pid && mismo_proceso(exe, nombre))
+}
+
+/// "foto con N procesos; parecidos: a.exe (pid), …". Parecido = contiene el
+/// nombre sin `.exe` (sin importar mayúsculas), p. ej. `BrawlhallaGame.exe`.
+fn describir(procesos: &[(u32, String)], nombre: &str) -> String {
+    let nombre = nombre.trim().to_lowercase();
+    let raiz = nombre.strip_suffix(".exe").unwrap_or(&nombre);
+    let parecidos: Vec<String> = procesos
+        .iter()
+        .filter(|(_, exe)| !raiz.is_empty() && exe.to_lowercase().contains(raiz))
+        .take(MAX_PARECIDOS)
+        .map(|(pid, exe)| format!("{exe} ({pid})"))
+        .collect();
+    let parecidos = if parecidos.is_empty() {
+        "ninguno".to_string()
+    } else {
+        parecidos.join(", ")
+    };
+    format!(
+        "foto con {} procesos; parecidos: {parecidos}",
+        procesos.len()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    //! Solo funciones puras: ningún test enumera procesos reales.
+    use super::*;
+    use crate::registro::pruebas;
+
+    fn foto() -> Vec<(u32, String)> {
+        vec![
+            (4, "System".into()),
+            (1200, "steam.exe".into()),
+            (3400, "Brawlhalla.exe".into()),
+            (3500, "brawlhalla.exe".into()),
+        ]
+    }
+
+    /// Simula la WinAPI con una lista de pasos.
+    fn pasos(lista: Vec<Paso>) -> impl FnMut(bool) -> Paso {
+        let mut pasos = lista.into_iter();
+        move |_| pasos.next().unwrap_or(Paso::Fin)
+    }
+
+    /// `szExeFile` real: buffer fijo de 260 terminado en 0 y con basura después.
+    fn sz_exe_file(nombre: &str) -> [u16; 260] {
+        let mut buffer = [b'X' as u16; 260];
+        let wide: Vec<u16> = nombre.encode_utf16().collect();
+        buffer[..wide.len()].copy_from_slice(&wide);
+        buffer[wide.len()] = 0;
+        buffer
+    }
+
+    #[test]
+    fn busca_por_nombre_sin_importar_mayusculas() {
+        assert_eq!(elegir(&foto(), "BRAWLHALLA.EXE"), Some(3400));
+        assert_eq!(elegir(&foto(), "charmap.exe"), None);
+        assert_eq!(elegir(&[], "steam.exe"), None);
+    }
+
+    #[test]
+    fn vivo_exige_el_mismo_pid_y_nombre() {
+        assert!(esta_vivo(&foto(), 3400, "brawlhalla.exe"));
+        assert!(!esta_vivo(&foto(), 1200, "brawlhalla.exe"), "pid reciclado");
+        assert!(!esta_vivo(&foto(), 9999, "brawlhalla.exe"));
+    }
+
+    #[test]
+    fn sz_exe_file_con_basura_despues_del_cero_se_compara_bien() {
+        let nombre = desde_wide(&sz_exe_file("Brawlhalla.exe"));
+        assert_eq!(nombre, "Brawlhalla.exe");
+        assert_eq!(elegir(&[(77, nombre)], "brawlhalla.exe"), Some(77));
+        // Nombre largo que llena casi todo el buffer.
+        let largo = format!("{}.exe", "a".repeat(250));
+        assert_eq!(desde_wide(&sz_exe_file(&largo)), largo);
+    }
+
+    #[test]
+    fn recolectar_lee_todo_hasta_no_more_files() {
+        let lista = recolectar(pasos(vec![
+            Paso::Proceso(1, "a.exe".into()),
+            Paso::Proceso(2, "b.exe".into()),
+            Paso::Proceso(3, "zz-recolectar-fin.exe".into()),
+            Paso::Fin,
+        ]));
+        assert_eq!(lista.len(), 3);
+        assert_eq!(
+            elegir(&lista, "ZZ-RECOLECTAR-FIN.EXE"),
+            Some(3),
+            "el último también"
+        );
+    }
+
+    #[test]
+    fn recolectar_avisa_si_falla_al_principio() {
+        let lista = recolectar(pasos(vec![Paso::Fallo(
+            "Process32FirstW: zz-falla-1".into(),
+        )]));
+        assert!(lista.is_empty());
+        let lineas = pruebas::que_contienen("zz-falla-1");
+        assert_eq!(lineas.len(), 1);
+        assert!(lineas[0].starts_with("[vigilante] la foto de procesos falló: "));
+    }
+
+    #[test]
+    fn recolectar_avisa_si_falla_a_mitad_y_devuelve_lo_leido() {
+        let lista = recolectar(pasos(vec![
+            Paso::Proceso(1, "a.exe".into()),
+            Paso::Fallo("Process32NextW: zz-falla-2".into()),
+            Paso::Proceso(2, "nunca.exe".into()),
+        ]));
+        assert_eq!(lista, vec![(1, "a.exe".to_string())]);
+        let lineas = pruebas::que_contienen("zz-falla-2");
+        assert!(lineas[0].contains("se leyeron 1 procesos"), "{lineas:?}");
+    }
+
+    #[test]
+    fn recolectar_dice_en_que_llamada_fue_el_primer_paso() {
+        let mut llamadas = Vec::new();
+        recolectar(|primera| {
+            llamadas.push(primera);
+            if llamadas.len() < 3 {
+                Paso::Proceso(llamadas.len() as u32, "x.exe".into())
+            } else {
+                Paso::Fin
+            }
+        });
+        assert_eq!(llamadas, vec![true, false, false]);
+    }
+
+    #[test]
+    fn describir_cuenta_y_lista_parecidos() {
+        let mut procesos = foto();
+        procesos.push((3600, "BrawlhallaGame.exe".into()));
+        assert_eq!(
+            describir(&procesos, "Brawlhalla.exe"),
+            "foto con 5 procesos; parecidos: Brawlhalla.exe (3400), brawlhalla.exe (3500), BrawlhallaGame.exe (3600)"
+        );
+        assert_eq!(
+            describir(&foto(), "charmap.exe"),
+            "foto con 4 procesos; parecidos: ninguno"
+        );
+    }
+}

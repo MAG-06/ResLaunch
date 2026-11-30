@@ -1,0 +1,235 @@
+:root {
+  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+
+  color: #0f0f0f;
+  background-color: #f6f6f6;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+.prueba {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+h1 {
+  font-size: 1.4em;
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.05em;
+  margin: 0 0 8px;
+}
+
+.tarjeta {
+  padding: 16px;
+  border-radius: 8px;
+  background-color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+
+dt {
+  color: #555;
+}
+
+dd {
+  margin: 0;
+}
+
+.etiqueta {
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 0.8em;
+  background-color: #e3ecfb;
+  color: #1f4fa8;
+}
+
+.campo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.acciones {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.aviso {
+  margin: 8px 0 0;
+  color: #8a5a00;
+}
+
+.error {
+  margin: 8px 0 0;
+  color: #b00020;
+}
+
+select,
+button {
+  border-radius: 8px;
+  border: 1px solid #ccc;
+  padding: 0.5em 1em;
+  font-size: 1em;
+  font-family: inherit;
+  color: #0f0f0f;
+  background-color: #ffffff;
+}
+
+button {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+button:hover:enabled {
+  border-color: #396cd8;
+}
+
+button:disabled,
+select:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #f6f6f6;
+    background-color: #2f2f2f;
+  }
+
+  .tarjeta {
+    background-color: #3a3a3a;
+  }
+
+  dt {
+    color: #bbb;
+  }
+
+  .etiqueta {
+    background-color: #24406f;
+    color: #d6e4ff;
+  }
+
+  .aviso {
+    color: #ffc266;
+  }
+
+  .error {
+    color: #ff8a80;
+  }
+
+  select,
+  button {
+    color: #ffffff;
+    border-color: #555;
+    background-color: #0f0f0f98;
+  }
+}
+
+.nota {
+  margin: 8px 0 0;
+  color: #555;
+  font-size: 0.9em;
+}
+
+.barra-sesion {
+  position: sticky;
+  top: 8px;
+  z-index: 1;
+}
+
+.barra-fila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.juegos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.juegos li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.juegos .nota {
+  margin: 0 0 0 8px;
+}
+
+button.peligro {
+  border-color: #b00020;
+  color: #b00020;
+}
+
+.fondo-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: rgba(0, 0, 0, 0.45);
+}
+
+.modal {
+  max-width: 420px;
+  padding: 20px;
+  border-radius: 8px;
+  background-color: #ffffff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.modal p {
+  margin: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .nota {
+    color: #bbb;
+  }
+
+  .modal {
+    background-color: #3a3a3a;
+  }
+
+  button.peligro {
+    border-color: #ff8a80;
+    color: #ff8a80;
+  }
+}

@@ -1,0 +1,23 @@
+//! Adaptadores en memoria para los tests y el feature `simulado`.
+//! No tocan la pantalla real, ni el disco, ni abren o miran procesos.
+
+mod lanzador_simulado;
+mod notificador_memoria;
+mod pantalla_simulada;
+mod repo_juegos_memoria;
+mod repo_sesion_memoria;
+mod vigilante_simulado;
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+pub use lanzador_simulado::LanzadorSimulado;
+pub use notificador_memoria::NotificadorMemoria;
+pub use pantalla_simulada::{Llamadas, PantallaSimulada};
+pub use repo_juegos_memoria::RepoJuegosMemoria;
+pub use repo_sesion_memoria::RepoSesionMemoria;
+pub use vigilante_simulado::{Vida, VigilanteSimulado};
+
+/// Bloquea el `Mutex` aunque otro hilo haya entrado en pánico con él.
+fn bloquear<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

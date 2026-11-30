@@ -1,0 +1,999 @@
+//! `jugar` y `detener`.
+//!
+//! `jugar(id)`, con el turno tomado:
+//! 1. sesión activa → `SESION_ACTIVA`;
+//! 2. juego → `JUEGO_NO_EXISTE`; exe → `EXE_NO_EXISTE` (antes de guardar nada);
+//! 3. guarda la sesión con `juego_id` y aplica el perfil ([`AplicarModo`]);
+//! 4. lanza; si falla → restaura y `FALLO_ABRIR_JUEGO`;
+//! 5. `sesion-iniciada`, responde y la vigilancia sigue en otro hilo;
+//! 6. espera `proceso_vigilar` (120 s / 2 s): si no aparece → restaura,
+//!    `error PROCESO_NO_DETECTADO` y `modo-restaurado "error"`; si aparece
+//!    → `juego-detectado`;
+//! 7. cuando muere (relanzamiento: se busca por nombre ahora y otra vez tras `gracia`)
+//!    → `juego-cerrado` → restaura → `modo-restaurado "juego_cerrado"`.
+//!
+//! `detener()`: restaura con [`TerminarSesion`], corta la vigilancia y emite
+//! `modo-restaurado "detener"`. No cierra el juego. Sin sesión, nada.
+//!
+//! El hilo solo restaura o emite con el turno tomado y si su ficha sigue
+//! vigente: así ni una vigilancia vieja termina una sesión nueva, ni
+//! `detener` y el vigilante restauran a la vez.
+
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use super::{AplicarModo, ControlSesion, Ficha, TerminarSesion};
+use crate::dominio::{
+    ErrorApp, Evento, JuegoCerrado, JuegoDetectado, Motivo, Sesion, SesionIniciada,
+};
+use crate::puertos::{Lanzador, Notificador, Pantalla, RepoJuegos, RepoSesion, Vigilante};
+
+/// Cada cuántos intentos se avisa en stderr mientras se espera el proceso.
+const AVISAR_CADA: u32 = 5;
+
+/// Tiempos de la vigilancia. Los tests los bajan a milisegundos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TiemposVigilancia {
+    /// Cuánto se espera a que aparezca `proceso_vigilar`.
+    pub espera_maxima: Duration,
+    /// Cada cuánto se mira.
+    pub intervalo: Duration,
+    /// Relanzamiento: cuando muere el pid, cuánto se espera antes del segundo intento
+    /// de buscarlo por nombre.
+    pub gracia: Duration,
+}
+
+impl Default for TiemposVigilancia {
+    fn default() -> Self {
+        Self {
+            espera_maxima: Duration::from_secs(120),
+            intervalo: Duration::from_secs(2),
+            gracia: Duration::from_secs(2),
+        }
+    }
+}
+
+impl TiemposVigilancia {
+    /// Cuántas esperas de `intervalo` entran en `espera_maxima` (120/2 = 60,
+    /// o sea 61 búsquedas: en 0 s, 2 s, …, 120 s). Al menos 1.
+    pub fn esperas(&self) -> u32 {
+        let intervalo = self.intervalo.as_millis().max(1);
+        u32::try_from(self.espera_maxima.as_millis() / intervalo)
+            .unwrap_or(u32::MAX)
+            .max(1)
+    }
+}
+
+/// Los puertos que usa `jugar`.
+pub struct PuertosJuego {
+    pub pantalla: Arc<dyn Pantalla + Send + Sync>,
+    pub repo: Arc<dyn RepoSesion + Send + Sync>,
+    pub juegos: Arc<dyn RepoJuegos + Send + Sync>,
+    pub lanzador: Arc<dyn Lanzador + Send + Sync>,
+    pub vigilante: Arc<dyn Vigilante + Send + Sync>,
+    pub notificador: Arc<dyn Notificador + Send + Sync>,
+}
+
+pub struct IniciarJuego {
+    pantalla: Arc<dyn Pantalla + Send + Sync>,
+    repo: Arc<dyn RepoSesion + Send + Sync>,
+    juegos: Arc<dyn RepoJuegos + Send + Sync>,
+    lanzador: Arc<dyn Lanzador + Send + Sync>,
+    vigilante: Arc<dyn Vigilante + Send + Sync>,
+    notificador: Arc<dyn Notificador + Send + Sync>,
+    aplicar: AplicarModo,
+    terminar: Arc<TerminarSesion>,
+    control: Arc<ControlSesion>,
+    tiempos: TiemposVigilancia,
+}
+
+impl IniciarJuego {
+    pub fn new(
+        puertos: PuertosJuego,
+        control: Arc<ControlSesion>,
+        tiempos: TiemposVigilancia,
+    ) -> Self {
+        let PuertosJuego {
+            pantalla,
+            repo,
+            juegos,
+            lanzador,
+            vigilante,
+            notificador,
+        } = puertos;
+        Self {
+            aplicar: AplicarModo::new(pantalla.clone(), repo.clone()),
+            terminar: Arc::new(TerminarSesion::new(pantalla.clone(), repo.clone())),
+            pantalla,
+            repo,
+            juegos,
+            lanzador,
+            vigilante,
+            notificador,
+            control,
+            tiempos,
+        }
+    }
+
+    /// `jugar(id)`. Devuelve la sesión y el hilo de vigilancia (el comando lo
+    /// suelta; los tests lo esperan con `join`).
+    ///
+    /// Errores: `SESION_ACTIVA`, `JUEGO_NO_EXISTE`, `EXE_NO_EXISTE`,
+    /// `MONITOR_NO_EXISTE`, `MODO_NO_SOPORTADO`, `FALLO_APLICAR_MODO`,
+    /// `FALLO_ABRIR_JUEGO`, `DATOS_INVALIDOS`, `FALLO_GUARDAR`.
+    pub fn ejecutar(&self, id: &str) -> Result<(Sesion, JoinHandle<()>), ErrorApp> {
+        self.control.con_turno(|turno| {
+            // 1-2. Validar sin guardar nada.
+            if let Some(sesion) = self.repo.leer()?
+                && sesion.activa
+            {
+                return Err(ErrorApp::sesion_activa());
+            }
+            let juego = self
+                .juegos
+                .buscar(id)?
+                .ok_or_else(ErrorApp::juego_no_existe)?;
+            if !self.lanzador.existe(&juego.ruta_exe) {
+                registrar!("[iniciar_juego] no existe el exe de «{}»", juego.id);
+                return Err(ErrorApp::exe_no_existe());
+            }
+            let monitor_id = juego
+                .perfil
+                .resolver_monitor(&self.pantalla.monitores())
+                .ok_or_else(|| {
+                    registrar!(
+                        "[iniciar_juego] el monitor {} del perfil no existe",
+                        juego.perfil.monitor_id
+                    );
+                    ErrorApp::monitor_no_existe()
+                })?;
+
+            // 3. Guardar y aplicar (si aplicar falla, AplicarModo borra).
+            let modo = juego.perfil.modo();
+            let sesion = self
+                .aplicar
+                .ejecutar_para(&monitor_id, modo, Some(juego.id.clone()))?;
+
+            // 4. Lanzar.
+            if let Err(error) = self.lanzador.lanzar(&juego.ruta_exe, &juego.argumentos) {
+                registrar!("[iniciar_juego] no se pudo abrir «{}»: {error}", juego.id);
+                if let Err(error) = self.terminar.terminar() {
+                    registrar!("[iniciar_juego] tampoco se pudo restaurar: {error}");
+                }
+                return Err(ErrorApp::fallo_abrir_juego());
+            }
+
+            // 5. Avisar y vigilar en otro hilo.
+            let ficha = turno.nueva_vigilancia();
+            self.notificador
+                .emitir(Evento::SesionIniciada(SesionIniciada {
+                    juego_id: juego.id.clone(),
+                    monitor_id,
+                    modo_aplicado: modo,
+                }));
+            let vigilancia = Vigilancia {
+                juego_id: juego.id.clone(),
+                proceso: juego.proceso_a_vigilar(),
+                ficha,
+                vigilante: self.vigilante.clone(),
+                notificador: self.notificador.clone(),
+                terminar: self.terminar.clone(),
+                control: self.control.clone(),
+                tiempos: self.tiempos,
+            };
+            Ok((sesion, thread::spawn(move || vigilancia.correr())))
+        })
+    }
+
+    /// `detener()`: siempre devuelve la sesión inactiva. Si restaurar falla
+    /// (`FALLO_RESTAURAR`), la vigilancia sigue para que pueda terminar sola.
+    pub fn detener(&self) -> Result<Sesion, ErrorApp> {
+        self.control.con_turno(|turno| {
+            let modo = self.terminar.terminar()?;
+            turno.cortar_vigilancia();
+            if let Some(modo) = modo {
+                self.notificador
+                    .emitir(Evento::modo_restaurado(Motivo::Detener, modo));
+            }
+            Ok(Sesion::inactiva())
+        })
+    }
+}
+
+/// Lo que se lleva el hilo.
+struct Vigilancia {
+    juego_id: String,
+    proceso: String,
+    ficha: Ficha,
+    vigilante: Arc<dyn Vigilante + Send + Sync>,
+    notificador: Arc<dyn Notificador + Send + Sync>,
+    terminar: Arc<TerminarSesion>,
+    control: Arc<ControlSesion>,
+    tiempos: TiemposVigilancia,
+}
+
+impl Vigilancia {
+    fn correr(self) {
+        // 6. Esperar a que aparezca.
+        let Some(mut pid) = self.esperar_que_aparezca() else {
+            if !self.ficha_cortada() {
+                registrar!(
+                    "[vigilancia] «{}» no apareció en {:?}; {}",
+                    self.proceso,
+                    self.tiempos.espera_maxima,
+                    self.vigilante.diagnostico(&self.proceso)
+                );
+                self.finalizar(Motivo::Error, None);
+            }
+            return;
+        };
+        let vigente = self.si_vigente(|| {
+            self.notificador
+                .emitir(Evento::JuegoDetectado(JuegoDetectado {
+                    juego_id: self.juego_id.clone(),
+                    pid,
+                }));
+        });
+        if !vigente {
+            return;
+        }
+
+        // 7. Esperar a que muera (con la búsqueda por relanzamiento).
+        loop {
+            if self.ficha.esperar(self.tiempos.intervalo) {
+                return;
+            }
+            if self.vigilante.sigue_vivo(pid, &self.proceso) {
+                continue;
+            }
+            registrar!(
+                "[vigilancia] el pid {pid} de «{}» murió; se busca por nombre",
+                self.proceso
+            );
+            if let Some(otro) = self.vigilante.buscar(&self.proceso) {
+                registrar!("[vigilancia] «{}» se relanzó: {pid} → {otro}", self.proceso);
+                pid = otro;
+                continue;
+            }
+            if self.ficha.esperar(self.tiempos.gracia) {
+                return;
+            }
+            registrar!(
+                "[vigilancia] el pid {pid} murió; segundo intento por nombre («{}»)",
+                self.proceso
+            );
+            if let Some(otro) = self.vigilante.buscar(&self.proceso) {
+                registrar!(
+                    "[vigilancia] «{}» se relanzó tarde: {pid} → {otro}",
+                    self.proceso
+                );
+                pid = otro;
+                continue;
+            }
+            break;
+        }
+        registrar!("[vigilancia] «{}» se cerró", self.proceso);
+        self.finalizar(
+            Motivo::JuegoCerrado,
+            Some(Evento::JuegoCerrado(JuegoCerrado {
+                juego_id: self.juego_id.clone(),
+            })),
+        );
+    }
+
+    /// `Some(pid)` si aparece; `None` si se acabó el tiempo o la cortaron.
+    /// Cada [`AVISAR_CADA`] intentos deja una línea en stderr (con el
+    /// tiempo real que pasó), para diagnosticar `PROCESO_NO_DETECTADO`.
+    fn esperar_que_aparezca(&self) -> Option<u32> {
+        let esperas = self.tiempos.esperas();
+        let total = esperas + 1;
+        let inicio = Instant::now();
+        for numero in 0..=esperas {
+            let intento = numero + 1;
+            if numero % AVISAR_CADA == 0 {
+                registrar!(
+                    "[vigilancia] buscando «{}» (intento {intento}/{total}, {:.1} s)",
+                    self.proceso,
+                    inicio.elapsed().as_secs_f32()
+                );
+            }
+            if let Some(pid) = self.vigilante.buscar(&self.proceso) {
+                registrar!(
+                    "[vigilancia] «{}» encontrado: pid {pid} (intento {intento}/{total}, {:.1} s)",
+                    self.proceso,
+                    inicio.elapsed().as_secs_f32()
+                );
+                return Some(pid);
+            }
+            if numero == esperas || self.ficha.esperar(self.tiempos.intervalo) {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn ficha_cortada(&self) -> bool {
+        !self
+            .control
+            .con_turno(|turno| turno.es_vigente(&self.ficha))
+    }
+
+    /// Ejecuta `accion` con el turno tomado si la ficha sigue vigente.
+    fn si_vigente(&self, accion: impl FnOnce()) -> bool {
+        self.control.con_turno(|turno| {
+            let vigente = turno.es_vigente(&self.ficha);
+            if vigente {
+                accion();
+            }
+            vigente
+        })
+    }
+
+    /// Final de la vigilancia: `antes` (p. ej. `juego-cerrado`), restaurar y
+    /// avisar. Con `Motivo::Error` es el caso `PROCESO_NO_DETECTADO`.
+    fn finalizar(&self, motivo: Motivo, antes: Option<Evento>) {
+        self.si_vigente(|| {
+            if let Some(evento) = antes {
+                self.notificador.emitir(evento);
+            }
+            let resultado = self.terminar.terminar();
+            if motivo == Motivo::Error {
+                self.notificador
+                    .emitir(Evento::Error(ErrorApp::proceso_no_detectado()));
+            }
+            match resultado {
+                Ok(Some(modo)) => self
+                    .notificador
+                    .emitir(Evento::modo_restaurado(motivo, modo)),
+                Ok(None) => {}
+                Err(error) => {
+                    registrar!("[vigilancia] no se pudo restaurar: {error}");
+                    self.notificador.emitir(Evento::Error(error));
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adaptadores::simulado::{
+        LanzadorSimulado, Llamadas, NotificadorMemoria, PantallaSimulada, RepoJuegosMemoria,
+        RepoSesionMemoria, Vida, VigilanteSimulado,
+    };
+    use crate::dominio::{Juego, Modo, ModoRestaurado};
+    use crate::registro::pruebas;
+
+    const ORIGINAL: Modo = Modo::new(1920, 1080, 60);
+    const PERFIL: Modo = Modo::new(1440, 1080, 60);
+    const DEMO: &str = RepoJuegosMemoria::ID_DEMO;
+    const PROCESO: &str = VigilanteSimulado::PROCESO_DEMO;
+    const TOPE: Duration = Duration::from_secs(5);
+    const SIN_LLAMADAS: Llamadas = Llamadas {
+        aplicar: 0,
+        restaurar: 0,
+        registro: 0,
+    };
+
+    struct Entorno {
+        pantalla: Arc<PantallaSimulada>,
+        repo: Arc<RepoSesionMemoria>,
+        lanzador: Arc<LanzadorSimulado>,
+        vigilante: Arc<VigilanteSimulado>,
+        notificador: Arc<NotificadorMemoria>,
+        caso: IniciarJuego,
+    }
+
+    /// Intervalo de 1 ms: 60 esperas = 60 ms para "no apareció".
+    fn rapido() -> TiemposVigilancia {
+        TiemposVigilancia {
+            espera_maxima: Duration::from_millis(60),
+            intervalo: Duration::from_millis(1),
+            gracia: Duration::from_millis(1),
+        }
+    }
+
+    /// Espera larga: el hilo sigue esperando mientras el test hace `detener`.
+    fn lento() -> TiemposVigilancia {
+        TiemposVigilancia {
+            espera_maxima: Duration::from_secs(30),
+            ..rapido()
+        }
+    }
+
+    fn entorno_con(juegos: Vec<Juego>, tiempos: TiemposVigilancia) -> Entorno {
+        let pantalla = Arc::new(PantallaSimulada::new());
+        let repo = Arc::new(RepoSesionMemoria::default());
+        let lanzador = Arc::new(LanzadorSimulado::new(&[RepoJuegosMemoria::RUTA_DEMO]));
+        let vigilante = Arc::new(VigilanteSimulado::new());
+        let notificador = Arc::new(NotificadorMemoria::default());
+        let caso = IniciarJuego::new(
+            PuertosJuego {
+                pantalla: pantalla.clone(),
+                repo: repo.clone(),
+                juegos: Arc::new(RepoJuegosMemoria::new(juegos)),
+                lanzador: lanzador.clone(),
+                vigilante: vigilante.clone(),
+                notificador: notificador.clone(),
+            },
+            Arc::new(ControlSesion::new()),
+            tiempos,
+        );
+        Entorno {
+            pantalla,
+            repo,
+            lanzador,
+            vigilante,
+            notificador,
+            caso,
+        }
+    }
+
+    fn entorno(tiempos: TiemposVigilancia) -> Entorno {
+        let juegos = vec![
+            RepoJuegosMemoria::juego(DEMO, "Juego de prueba", RepoJuegosMemoria::RUTA_DEMO),
+            RepoJuegosMemoria::juego(
+                RepoJuegosMemoria::ID_SIN_EXE,
+                "Juego sin exe",
+                RepoJuegosMemoria::RUTA_SIN_EXE,
+            ),
+        ];
+        entorno_con(juegos, tiempos)
+    }
+
+    fn jugar_y_esperar(e: &Entorno) -> Sesion {
+        let (sesion, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        hilo.join().unwrap();
+        sesion
+    }
+
+    fn restaurado(motivo: Motivo) -> Evento {
+        Evento::ModoRestaurado(ModoRestaurado {
+            motivo,
+            modo: ORIGINAL,
+        })
+    }
+
+    fn detectado(pid: u32) -> Evento {
+        Evento::JuegoDetectado(JuegoDetectado {
+            juego_id: DEMO.into(),
+            pid,
+        })
+    }
+
+    fn iniciada() -> Evento {
+        Evento::SesionIniciada(SesionIniciada {
+            juego_id: DEMO.into(),
+            monitor_id: PantallaSimulada::ID_PRINCIPAL.into(),
+            modo_aplicado: PERFIL,
+        })
+    }
+
+    fn cerrado() -> Evento {
+        Evento::JuegoCerrado(JuegoCerrado {
+            juego_id: DEMO.into(),
+        })
+    }
+
+    /// No se guardó sesión, no se tocó la pantalla, no se lanzó ni se emitió.
+    fn sin_efectos(e: &Entorno) {
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert_eq!(e.pantalla.llamadas(), SIN_LLAMADAS);
+        assert!(e.lanzador.lanzados().is_empty());
+        assert!(e.notificador.eventos().is_empty());
+    }
+
+    #[test]
+    fn tiempos_por_defecto_del_contrato() {
+        let t = TiemposVigilancia::default();
+        assert_eq!(t.espera_maxima, Duration::from_secs(120));
+        assert_eq!(t.intervalo, Duration::from_secs(2));
+        assert_eq!(t.gracia, Duration::from_secs(2));
+        assert_eq!(t.esperas(), 60);
+    }
+
+    #[test]
+    fn jugar_feliz_en_orden_y_sin_sesion_al_final() {
+        let e = entorno(rapido());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 3, Some(6))]);
+
+        let sesion = jugar_y_esperar(&e);
+
+        assert!(sesion.activa);
+        assert_eq!(sesion.juego_id.as_deref(), Some(DEMO));
+        assert_eq!(sesion.modo_aplicado, Some(PERFIL));
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                detectado(100),
+                cerrado(),
+                restaurado(Motivo::JuegoCerrado)
+            ]
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert_eq!(
+            e.pantalla
+                .modo_actual(PantallaSimulada::ID_PRINCIPAL)
+                .unwrap(),
+            ORIGINAL
+        );
+        assert_eq!(
+            e.lanzador.lanzados(),
+            vec![(RepoJuegosMemoria::RUTA_DEMO.into(), String::new())]
+        );
+    }
+
+    #[test]
+    fn la_sesion_guardada_lleva_el_juego() {
+        let e = entorno(lento());
+        e.vigilante.programar(PROCESO, vec![Vida::new(1, 1, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+
+        let guardada = e.repo.leer().unwrap().unwrap();
+        assert_eq!(guardada.juego_id.as_deref(), Some(DEMO));
+        assert_eq!(guardada.modo_original, Some(ORIGINAL));
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn sesion_activa_no_toca_nada() {
+        let e = entorno(rapido());
+        let previa = Sesion::nueva(
+            PantallaSimulada::ID_PRINCIPAL,
+            ORIGINAL,
+            Modo::new(1280, 720, 60),
+            "2026-11-28T14:05:00Z".into(),
+        );
+        e.repo.guardar(&previa).unwrap();
+
+        let error = e.caso.ejecutar(DEMO).unwrap_err();
+
+        assert!(error.es(ErrorApp::SESION_ACTIVA));
+        assert_eq!(e.repo.leer().unwrap(), Some(previa));
+        assert_eq!(e.pantalla.llamadas(), SIN_LLAMADAS);
+        assert!(e.lanzador.lanzados().is_empty());
+        assert!(e.notificador.eventos().is_empty());
+    }
+
+    #[test]
+    fn juego_no_existe_no_toca_nada() {
+        let e = entorno(rapido());
+        let error = e.caso.ejecutar("no-esta").unwrap_err();
+        assert!(error.es(ErrorApp::JUEGO_NO_EXISTE));
+        sin_efectos(&e);
+    }
+
+    #[test]
+    fn exe_no_existe_no_toca_nada() {
+        let e = entorno(rapido());
+        let error = e.caso.ejecutar(RepoJuegosMemoria::ID_SIN_EXE).unwrap_err();
+        assert!(error.es(ErrorApp::EXE_NO_EXISTE));
+        sin_efectos(&e);
+    }
+
+    #[test]
+    fn games_json_danado_da_datos_invalidos() {
+        let pantalla = Arc::new(PantallaSimulada::new());
+        let juegos = Arc::new(RepoJuegosMemoria::con_ejemplos());
+        juegos.forzar_danado(true);
+        let caso = IniciarJuego::new(
+            PuertosJuego {
+                pantalla: pantalla.clone(),
+                repo: Arc::new(RepoSesionMemoria::default()),
+                juegos,
+                lanzador: Arc::new(LanzadorSimulado::new(&[])),
+                vigilante: Arc::new(VigilanteSimulado::new()),
+                notificador: Arc::new(NotificadorMemoria::default()),
+            },
+            Arc::new(ControlSesion::new()),
+            rapido(),
+        );
+        assert!(
+            caso.ejecutar(DEMO)
+                .unwrap_err()
+                .es(ErrorApp::DATOS_INVALIDOS)
+        );
+        assert_eq!(pantalla.llamadas(), SIN_LLAMADAS);
+    }
+
+    #[test]
+    fn fallo_al_aplicar_no_deja_sesion() {
+        let e = entorno(rapido());
+        e.pantalla
+            .forzar_fallo_aplicar(Some(ErrorApp::fallo_aplicar_modo()));
+
+        let error = e.caso.ejecutar(DEMO).unwrap_err();
+
+        assert!(error.es(ErrorApp::FALLO_APLICAR_MODO));
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert!(e.lanzador.lanzados().is_empty());
+        assert!(e.notificador.eventos().is_empty());
+    }
+
+    #[test]
+    fn fallo_al_lanzar_restaura_y_da_fallo_abrir_juego() {
+        let e = entorno(rapido());
+        e.lanzador.forzar_fallo(true);
+
+        let error = e.caso.ejecutar(DEMO).unwrap_err();
+
+        assert!(error.es(ErrorApp::FALLO_ABRIR_JUEGO));
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert_eq!(
+            e.pantalla
+                .modo_actual(PantallaSimulada::ID_PRINCIPAL)
+                .unwrap(),
+            ORIGINAL
+        );
+        assert_eq!(e.pantalla.llamadas().restaurar, 1);
+        assert!(e.notificador.eventos().is_empty());
+    }
+
+    #[test]
+    fn el_proceso_nunca_aparece() {
+        let e = entorno(rapido());
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                Evento::Error(ErrorApp::proceso_no_detectado()),
+                restaurado(Motivo::Error)
+            ]
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert_eq!(
+            e.vigilante.llamadas().0,
+            61,
+            "60 esperas de 1 ms = 61 búsquedas"
+        );
+    }
+
+    #[test]
+    fn el_proceso_nunca_aparece_y_restaurar_falla() {
+        let e = entorno(rapido());
+        e.pantalla.forzar_fallo_restaurar(true);
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                Evento::Error(ErrorApp::proceso_no_detectado()),
+                Evento::Error(ErrorApp::fallo_restaurar())
+            ]
+        );
+        assert!(e.repo.leer().unwrap().unwrap().activa, "la sesión sigue");
+    }
+
+    #[test]
+    fn detener_mientras_espera_el_proceso() {
+        let e = entorno(lento());
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+
+        assert_eq!(e.caso.detener().unwrap(), Sesion::inactiva());
+        hilo.join().unwrap(); // vuelve enseguida, sin esperar los 30 s
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![iniciada(), restaurado(Motivo::Detener)]
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+    }
+
+    #[test]
+    fn detener_mientras_el_juego_corre() {
+        let e = entorno(lento());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2));
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![iniciada(), detectado(100), restaurado(Motivo::Detener)],
+            "después de detener la vigilancia no restaura ni emite"
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert_eq!(e.lanzador.lanzados().len(), 1, "no se relanzó nada");
+    }
+
+    #[test]
+    fn detener_sin_sesion_no_hace_nada() {
+        let e = entorno(rapido());
+        assert_eq!(e.caso.detener().unwrap(), Sesion::inactiva());
+        sin_efectos(&e);
+    }
+
+    #[test]
+    fn detener_con_fallo_restaurar_deja_seguir_a_la_vigilancia() {
+        let e = entorno(lento());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, Some(20))]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2));
+        // Se para al vigilante para que el juego no "se cierre" en medio.
+        e.vigilante.pausar();
+        assert!(e.vigilante.esperar_bloqueados(1, TOPE));
+        e.pantalla.forzar_fallo_restaurar(true);
+
+        assert!(e.caso.detener().unwrap_err().es(ErrorApp::FALLO_RESTAURAR));
+        e.pantalla.forzar_fallo_restaurar(false);
+        e.vigilante.reanudar();
+        hilo.join().unwrap();
+
+        // El juego se cerró solo y la vigilancia, que siguió, restauró.
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                detectado(100),
+                cerrado(),
+                restaurado(Motivo::JuegoCerrado)
+            ]
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+    }
+
+    #[test]
+    fn una_vigilancia_vieja_no_termina_una_sesion_nueva() {
+        let e = entorno(lento());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, None)]);
+        e.vigilante.pausar();
+
+        // Sesión A: su hilo queda parado dentro de `buscar`.
+        let (_, hilo_viejo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.vigilante.esperar_bloqueados(1, TOPE));
+        e.caso.detener().unwrap();
+
+        // Sesión B, con el hilo viejo todavía parado.
+        let (_, hilo_nuevo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.vigilante.esperar_bloqueados(2, TOPE));
+        e.vigilante.reanudar();
+
+        hilo_viejo.join().unwrap(); // ve otra generación y sale callado
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 4));
+        assert!(e.repo.leer().unwrap().unwrap().activa, "B sigue activa");
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                restaurado(Motivo::Detener),
+                iniciada(),
+                detectado(100)
+            ],
+            "un solo juego-detectado: el de B"
+        );
+
+        e.caso.detener().unwrap();
+        hilo_nuevo.join().unwrap();
+    }
+
+    #[test]
+    fn proceso_vigilar_vacio_usa_el_nombre_del_exe() {
+        let e = entorno(rapido());
+        // El juego demo tiene `proceso_vigilar: ""` y su exe es demo.exe.
+        e.vigilante
+            .programar("demo.exe", vec![Vida::new(5, 1, Some(2))]);
+        jugar_y_esperar(&e);
+        assert!(e.notificador.eventos().contains(&detectado(5)));
+    }
+
+    #[test]
+    fn compara_el_proceso_sin_importar_mayusculas() {
+        let mut juego =
+            RepoJuegosMemoria::juego(DEMO, "Juego de prueba", RepoJuegosMemoria::RUTA_DEMO);
+        juego.proceso_vigilar = "Brawlhalla.exe".into();
+        let e = entorno_con(vec![juego], rapido());
+        e.vigilante
+            .programar("BRAWLHALLA.EXE", vec![Vida::new(9, 2, Some(3))]);
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.nombres(),
+            vec![
+                "sesion-iniciada",
+                "juego-detectado",
+                "juego-cerrado",
+                "modo-restaurado"
+            ]
+        );
+    }
+
+    #[test]
+    fn monitor_principal_aunque_sea_display7() {
+        let e = entorno(rapido());
+        e.pantalla
+            .cambiar_device_name(PantallaSimulada::ID_PRINCIPAL, r"\\.\DISPLAY7");
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(1, 1, Some(2))]);
+
+        let sesion = jugar_y_esperar(&e);
+
+        assert_eq!(sesion.monitor_id.as_deref(), Some(r"\\.\DISPLAY7"));
+    }
+
+    #[test]
+    fn monitor_del_perfil_que_no_existe_no_toca_nada() {
+        let mut juego =
+            RepoJuegosMemoria::juego(DEMO, "Juego de prueba", RepoJuegosMemoria::RUTA_DEMO);
+        juego.perfil.monitor_id = r"\\.\DISPLAY9".into();
+        let e = entorno_con(vec![juego], rapido());
+
+        let error = e.caso.ejecutar(DEMO).unwrap_err();
+
+        assert!(error.es(ErrorApp::MONITOR_NO_EXISTE));
+        sin_efectos(&e);
+    }
+
+    #[test]
+    fn modo_del_perfil_no_soportado_no_toca_nada() {
+        let mut juego =
+            RepoJuegosMemoria::juego(DEMO, "Juego de prueba", RepoJuegosMemoria::RUTA_DEMO);
+        juego.perfil.hz = 75;
+        let e = entorno_con(vec![juego], rapido());
+
+        assert!(
+            e.caso
+                .ejecutar(DEMO)
+                .unwrap_err()
+                .es(ErrorApp::MODO_NO_SOPORTADO)
+        );
+        sin_efectos(&e);
+    }
+
+    #[test]
+    fn jugar_otra_vez_despues_de_terminar() {
+        let e = entorno(rapido());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(1, 1, Some(2))]);
+        jugar_y_esperar(&e);
+        e.vigilante.reiniciar();
+        assert!(e.caso.ejecutar(DEMO).map(|(_, h)| h.join()).is_ok());
+    }
+
+    // ---------- Registro de diagnóstico ----------
+
+    /// Juego demo que vigila un proceso con nombre único (para filtrar el log).
+    fn entorno_con_proceso(proceso: &str) -> Entorno {
+        let mut juego =
+            RepoJuegosMemoria::juego(DEMO, "Juego de prueba", RepoJuegosMemoria::RUTA_DEMO);
+        juego.proceso_vigilar = proceso.into();
+        entorno_con(vec![juego], rapido())
+    }
+
+    #[test]
+    fn registra_cada_5_intentos_y_cuando_lo_encuentra() {
+        let e = entorno_con_proceso("zz-cada5.exe");
+        e.vigilante
+            .programar("zz-cada5.exe", vec![Vida::new(1, 12, Some(13))]);
+
+        jugar_y_esperar(&e);
+
+        let buscando = pruebas::que_contienen("buscando «zz-cada5.exe»");
+        assert_eq!(buscando.len(), 3, "{buscando:?}");
+        assert!(buscando[0].starts_with("[vigilancia] buscando «zz-cada5.exe» (intento 1/61, "));
+        assert!(buscando[1].contains("(intento 6/61, "));
+        assert!(buscando[2].contains("(intento 11/61, "));
+        let encontrado = pruebas::que_contienen("«zz-cada5.exe» encontrado");
+        assert_eq!(encontrado.len(), 1);
+        assert!(
+            encontrado[0].contains("pid 1 (intento 12/61, "),
+            "{encontrado:?}"
+        );
+    }
+
+    #[test]
+    fn registra_el_no_detectado_con_el_diagnostico() {
+        let e = entorno_con_proceso("zz-nunca.exe");
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(pruebas::que_contienen("buscando «zz-nunca.exe»").len(), 13);
+        assert_eq!(
+            pruebas::que_contienen("«zz-nunca.exe» no apareció").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn registra_la_entrada_en_p1() {
+        let e = entorno_con_proceso("zz-p1.exe");
+        e.vigilante
+            .programar("zz-p1.exe", vec![Vida::new(100, 1, Some(3))]);
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            pruebas::que_contienen("el pid 100 de «zz-p1.exe» murió; se busca por nombre").len(),
+            1
+        );
+        assert_eq!(
+            pruebas::que_contienen("el pid 100 murió; segundo intento por nombre («zz-p1.exe»)")
+                .len(),
+            1
+        );
+        assert_eq!(pruebas::que_contienen("«zz-p1.exe» se cerró").len(), 1);
+    }
+
+    // ---------- Relanzamientos ----------
+
+    #[test]
+    fn p1_relanzamiento_inmediato_sigue_con_el_nuevo_pid() {
+        let e = entorno(rapido());
+        // 1: buscar→100 · 2: vivo · 3: muerto · 4: buscar→200 (ya está)
+        // 5-7: vivo · 8: muerto · 9 y 10: buscar → nada → cerrado.
+        e.vigilante.programar(
+            PROCESO,
+            vec![Vida::new(100, 1, Some(3)), Vida::new(200, 3, Some(8))],
+        );
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                detectado(100),
+                cerrado(),
+                restaurado(Motivo::JuegoCerrado)
+            ],
+            "un solo juego-detectado"
+        );
+        assert_eq!(e.vigilante.pids_consultados(), vec![100, 200]);
+    }
+
+    #[test]
+    fn p1_relanzamiento_con_retraso_de_un_intervalo() {
+        let e = entorno(rapido());
+        // 1: buscar→100 · 2: vivo · 3: muerto · 4: buscar → nada
+        // (gracia) · 5: buscar→200 · 6-8: vivo · 9: muerto · 10, 11: nada.
+        e.vigilante.programar(
+            PROCESO,
+            vec![Vida::new(100, 1, Some(3)), Vida::new(200, 5, Some(9))],
+        );
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                detectado(100),
+                cerrado(),
+                restaurado(Motivo::JuegoCerrado)
+            ]
+        );
+        assert_eq!(e.vigilante.pids_consultados(), vec![100, 200]);
+    }
+
+    #[test]
+    fn p1_relanzamiento_demasiado_tarde_da_el_juego_por_cerrado() {
+        let e = entorno(rapido());
+        // Aparece recién en el intento 6: después de los dos intentos por nombre.
+        e.vigilante.programar(
+            PROCESO,
+            vec![Vida::new(100, 1, Some(3)), Vida::new(200, 6, None)],
+        );
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(e.vigilante.pids_consultados(), vec![100]);
+        assert_eq!(e.notificador.nombres().last(), Some(&"modo-restaurado"));
+        assert_eq!(e.repo.leer().unwrap(), None);
+    }
+}

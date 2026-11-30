@@ -1,0 +1,96 @@
+//! Puertos: lo que los casos de uso necesitan del mundo exterior.
+//! Los adaptadores (WinAPI, JSON, Tauri, simulado) los implementan.
+
+use crate::dominio::{ErrorApp, Evento, Juego, Modo, Monitor, Sesion};
+
+/// Acceso a las pantallas del sistema.
+///
+/// `monitor_id` es el `id` de [`Monitor`] (el `DeviceName` en Windows).
+pub trait Pantalla {
+    /// Monitores activos en el escritorio, ya numerados con
+    /// [`crate::dominio::numerar_monitores`] (el principal primero).
+    /// Si no hay, lista vacía.
+    fn monitores(&self) -> Vec<Monitor>;
+
+    /// Modos que admite el monitor, tal cual los da el sistema (pueden venir
+    /// repetidos y desordenados; el caso de uso limpia la lista).
+    /// Error: `MONITOR_NO_EXISTE`.
+    fn modos(&self, monitor_id: &str) -> Result<Vec<Modo>, ErrorApp>;
+
+    /// Modo que tiene el monitor ahora. Error: `MONITOR_NO_EXISTE`.
+    fn modo_actual(&self, monitor_id: &str) -> Result<Modo, ErrorApp>;
+
+    /// Cambia el modo de forma temporal (nunca en el registro).
+    /// Errores: `MODO_NO_SOPORTADO` o `FALLO_APLICAR_MODO`.
+    fn aplicar(&self, monitor_id: &str, modo: &Modo) -> Result<(), ErrorApp>;
+
+    /// Vuelve a `modo` (el original) y, si falla, al modo del registro.
+    /// Error: `FALLO_RESTAURAR`.
+    fn restaurar(&self, monitor_id: &str, modo: &Modo) -> Result<(), ErrorApp>;
+
+    /// Vuelve **solo** al modo guardado en el registro (sin escribirlo).
+    /// Se usa cuando el monitor de la sesión ya no existe y se cae al
+    /// principal. Error: `FALLO_RESTAURAR`.
+    fn volver_al_registro(&self, monitor_id: &str) -> Result<(), ErrorApp>;
+}
+
+/// Dónde se guarda la sesión activa (en la app real, `sesion.json`).
+pub trait RepoSesion {
+    /// `Ok(None)` si no hay sesión guardada. Error: `DATOS_INVALIDOS`.
+    fn leer(&self) -> Result<Option<Sesion>, ErrorApp>;
+
+    /// Guarda (reemplaza) la sesión. Errores: `FALLO_GUARDAR`, o
+    /// `DATOS_INVALIDOS` si lo guardado está dañado (no se sobrescribe).
+    fn guardar(&self, sesion: &Sesion) -> Result<(), ErrorApp>;
+
+    /// Borra la sesión. Si no había, no es error. Error: `FALLO_GUARDAR`.
+    fn borrar(&self) -> Result<(), ErrorApp>;
+}
+
+/// Avisos al frontend. No falla: si no se puede emitir, el adaptador lo
+/// deja en stderr (el frontend igual puede leer `estado_sesion`).
+pub trait Notificador {
+    fn emitir(&self, evento: Evento);
+}
+
+/// Lista de juegos (en la app real, `games.json`). **Solo lectura**: crear,
+/// editar y borrar juegos todavía no está.
+pub trait RepoJuegos {
+    /// Todos los juegos, ya validados. Error: `DATOS_INVALIDOS`.
+    fn listar(&self) -> Result<Vec<Juego>, ErrorApp>;
+
+    /// El juego con ese `id`, o `Ok(None)`. Error: `DATOS_INVALIDOS`.
+    fn buscar(&self, id: &str) -> Result<Option<Juego>, ErrorApp> {
+        Ok(self.listar()?.into_iter().find(|j| j.id == id))
+    }
+}
+
+/// Abre el exe del juego (o su launcher). Es genérico: nada especial para
+/// Steam ni para otro launcher.
+pub trait Lanzador {
+    /// ¿Existe `ruta_exe` como archivo? (para `EXE_NO_EXISTE`)
+    fn existe(&self, ruta_exe: &str) -> bool;
+
+    /// Abre `ruta_exe` con `argumentos` tal cual y **no** espera a que
+    /// termine; no se queda con el proceso ni lo cierra.
+    /// Error: `FALLO_ABRIR_JUEGO`.
+    fn lanzar(&self, ruta_exe: &str, argumentos: &str) -> Result<(), ErrorApp>;
+}
+
+/// Mira los procesos del sistema. Solo mira: no abre, no lee ni cierra nada.
+/// Los nombres se comparan sin importar mayúsculas
+/// ([`crate::dominio::mismo_proceso`]).
+pub trait Vigilante {
+    /// Primer proceso con ese nombre → `Some(pid)`.
+    fn buscar(&self, nombre: &str) -> Option<u32>;
+
+    /// ¿Sigue vivo `pid` y se sigue llamando `nombre`? (si el pid se
+    /// reutilizó para otro proceso, da `false`).
+    fn sigue_vivo(&self, pid: u32, nombre: &str) -> bool;
+
+    /// Solo para el registro técnico (stderr) cuando `nombre` no apareció:
+    /// p. ej. cuántos procesos había y cuáles se parecen. No cambia nada.
+    fn diagnostico(&self, _nombre: &str) -> String {
+        String::new()
+    }
+}
