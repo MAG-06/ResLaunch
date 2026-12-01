@@ -38,7 +38,7 @@ pub struct Juego {
 
 /// Monitor y modo con que se juega. `monitor_id` es un `DeviceName` o
 /// [`MONITOR_PRINCIPAL`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Perfil {
     pub monitor_id: String,
     pub ancho: u32,
@@ -100,6 +100,91 @@ impl Juego {
     }
 }
 
+/// Lo que manda el frontend en `guardar_juego`.
+///
+/// - `id` ausente, `null` o vacío = crear; con valor = editar ese juego.
+/// - `creado`, `actualizado` y `portada` no se declaran: si llegan, serde los
+///   ignora (los pone siempre el backend).
+/// - Todos los campos son opcionales al leer: lo que falta queda vacío o en 0
+///   y la validación lo reporta como `DATOS_INVALIDOS` con el campo, en vez
+///   de que Tauri rechace los argumentos.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct JuegoEntrada {
+    pub id: Option<String>,
+    pub nombre: String,
+    pub ruta_exe: String,
+    pub argumentos: String,
+    pub proceso_vigilar: String,
+    pub perfil: Perfil,
+}
+
+impl JuegoEntrada {
+    /// El `id` a editar (sin espacios), o `None` si hay que crear.
+    pub fn id_a_editar(&self) -> Option<&str> {
+        self.id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Copia con `trim()` en `nombre`, `ruta_exe`, `argumentos` y
+    /// `proceso_vigilar`, ya validada. Revisa en orden `nombre`, `ruta_exe`,
+    /// `perfil.monitor_id`, `ancho`, `alto` y `hz`, y devuelve el primer
+    /// error: `DATOS_INVALIDOS` con un mensaje que dice qué campo falla.
+    pub fn limpiar(&self) -> Result<JuegoEntrada, ErrorApp> {
+        let limpia = JuegoEntrada {
+            id: self.id_a_editar().map(str::to_string),
+            nombre: self.nombre.trim().to_string(),
+            ruta_exe: self.ruta_exe.trim().to_string(),
+            argumentos: self.argumentos.trim().to_string(),
+            proceso_vigilar: self.proceso_vigilar.trim().to_string(),
+            perfil: self.perfil.clone(),
+        };
+        let p = &limpia.perfil;
+        let error = if limpia.nombre.is_empty() {
+            Some("Falta el nombre del juego.")
+        } else if limpia.ruta_exe.is_empty() {
+            Some("Falta la ruta del ejecutable.")
+        } else if p.monitor_id.trim().is_empty() {
+            Some("Falta la pantalla del perfil.")
+        } else if p.ancho == 0 {
+            Some("El ancho de la resolución no puede ser 0.")
+        } else if p.alto == 0 {
+            Some("El alto de la resolución no puede ser 0.")
+        } else if p.hz == 0 {
+            Some("La frecuencia no puede ser 0.")
+        } else {
+            None
+        };
+        match error {
+            Some(mensaje) => Err(ErrorApp::campo_invalido(mensaje)),
+            None => Ok(limpia),
+        }
+    }
+
+    /// El [`Juego`] que se guarda con estos datos (sin volver a limpiar).
+    pub fn en_juego(
+        self,
+        id: String,
+        portada: Option<String>,
+        creado: String,
+        actualizado: String,
+    ) -> Juego {
+        Juego {
+            id,
+            nombre: self.nombre,
+            ruta_exe: self.ruta_exe,
+            argumentos: self.argumentos,
+            proceso_vigilar: self.proceso_vigilar,
+            portada,
+            perfil: self.perfil,
+            creado,
+            actualizado,
+        }
+    }
+}
+
 /// Valida cada juego y que no haya `id` repetidos.
 pub fn validar_juegos(juegos: &[Juego]) -> Result<(), ErrorApp> {
     let mut ids = HashSet::new();
@@ -110,6 +195,22 @@ pub fn validar_juegos(juegos: &[Juego]) -> Result<(), ErrorApp> {
         }
     }
     Ok(())
+}
+
+/// Reemplaza el juego con el mismo `id` (en su posición) o, si no está, lo
+/// agrega al final.
+pub fn poner_juego(juegos: &mut Vec<Juego>, juego: &Juego) {
+    match juegos.iter_mut().find(|j| j.id == juego.id) {
+        Some(existente) => *existente = juego.clone(),
+        None => juegos.push(juego.clone()),
+    }
+}
+
+/// Quita el juego con ese `id`. `false` si no estaba.
+pub fn quitar_juego(juegos: &mut Vec<Juego>, id: &str) -> bool {
+    let antes = juegos.len();
+    juegos.retain(|j| j.id != id);
+    juegos.len() != antes
 }
 
 /// `true` si dos nombres de proceso son el mismo, sin importar mayúsculas.
@@ -250,5 +351,85 @@ mod tests {
 
         let repetido = validar_juegos(&[juego(), juego()]).unwrap_err();
         assert!(repetido.es(ErrorApp::DATOS_INVALIDOS));
+    }
+
+    fn entrada() -> JuegoEntrada {
+        serde_json::from_value(json!({
+            "nombre": "  Brawlhalla ",
+            "ruta_exe": r" E:\steam\steam.exe ",
+            "argumentos": " -applaunch 291550 ",
+            "proceso_vigilar": " Brawlhalla.exe\t",
+            "perfil": { "monitor_id": "principal", "ancho": 1440, "alto": 1080, "hz": 60 }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn entrada_ignora_creado_actualizado_y_portada() {
+        let leida: JuegoEntrada = serde_json::from_value(json!({
+            "id": "brawl",
+            "nombre": "Brawlhalla",
+            "ruta_exe": "x.exe",
+            "portada": "C:/portada.png",
+            "creado": "1999-01-01T00:00:00Z",
+            "actualizado": "1999-01-01T00:00:00Z",
+            "perfil": { "monitor_id": "principal", "ancho": 1, "alto": 1, "hz": 1 }
+        }))
+        .unwrap();
+        assert_eq!(leida.id_a_editar(), Some("brawl"));
+        assert_eq!(leida.nombre, "Brawlhalla");
+    }
+
+    #[test]
+    fn entrada_sin_campos_se_lee_vacia_y_falla_al_validar() {
+        let vacia: JuegoEntrada = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(vacia, JuegoEntrada::default());
+        let error = vacia.limpiar().unwrap_err();
+        assert!(error.es(ErrorApp::DATOS_INVALIDOS));
+        assert_eq!(error.mensaje, "Falta el nombre del juego.");
+    }
+
+    #[test]
+    fn id_ausente_null_o_vacio_es_crear() {
+        for id in [json!(null), json!(""), json!("   ")] {
+            let mut valor = json!({ "nombre": "x" });
+            valor["id"] = id;
+            let leida: JuegoEntrada = serde_json::from_value(valor).unwrap();
+            assert_eq!(leida.id_a_editar(), None);
+        }
+        let mut con_id = entrada();
+        con_id.id = Some(" brawl ".into());
+        assert_eq!(con_id.id_a_editar(), Some("brawl"));
+        assert_eq!(con_id.limpiar().unwrap().id.as_deref(), Some("brawl"));
+    }
+
+    #[test]
+    fn limpiar_hace_trim_de_los_textos() {
+        let limpia = entrada().limpiar().unwrap();
+        assert_eq!(limpia.nombre, "Brawlhalla");
+        assert_eq!(limpia.ruta_exe, r"E:\steam\steam.exe");
+        assert_eq!(limpia.argumentos, "-applaunch 291550");
+        assert_eq!(limpia.proceso_vigilar, "Brawlhalla.exe");
+        assert_eq!(limpia.id, None);
+    }
+
+    #[test]
+    fn cada_campo_invalido_tiene_su_mensaje() {
+        type Romper = fn(&mut JuegoEntrada);
+        let casos: [(Romper, &str); 6] = [
+            (|e| e.nombre = "  ".into(), "nombre"),
+            (|e| e.ruta_exe = "".into(), "ruta del ejecutable"),
+            (|e| e.perfil.monitor_id = " ".into(), "pantalla"),
+            (|e| e.perfil.ancho = 0, "ancho"),
+            (|e| e.perfil.alto = 0, "alto"),
+            (|e| e.perfil.hz = 0, "frecuencia"),
+        ];
+        for (romper, campo) in casos {
+            let mut e = entrada();
+            romper(&mut e);
+            let error = e.limpiar().unwrap_err();
+            assert!(error.es(ErrorApp::DATOS_INVALIDOS), "{error}");
+            assert!(error.mensaje.contains(campo), "{campo}: {error}");
+        }
     }
 }

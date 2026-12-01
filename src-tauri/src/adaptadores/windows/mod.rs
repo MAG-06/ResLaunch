@@ -3,10 +3,12 @@
 
 mod lanzador;
 mod pantalla;
+mod selector_archivos;
 mod vigilante;
 
 pub use lanzador::LanzadorWindows;
 pub use pantalla::PantallaWindows;
+pub use selector_archivos::SelectorArchivosWindows;
 pub use vigilante::VigilanteWindows;
 
 /// Texto → UTF-16 terminado en 0.

@@ -21,7 +21,7 @@ use tauri::{Manager, RunEvent};
 use adaptadores::tauri::NotificadorTauri;
 use casos_uso::{PuertosJuego, TiemposVigilancia};
 use comandos::Estado;
-use puertos::{Lanzador, Pantalla, RepoJuegos, RepoSesion, Vigilante};
+use puertos::{Lanzador, Pantalla, RepoJuegos, RepoSesion, SelectorArchivos, Vigilante};
 
 #[cfg(all(not(windows), not(feature = "simulado")))]
 compile_error!("ResLaunch solo funciona en Windows. En otro sistema usa `--features simulado`.");
@@ -33,15 +33,18 @@ struct Adaptadores {
     juegos: Arc<dyn RepoJuegos + Send + Sync>,
     lanzador: Arc<dyn Lanzador + Send + Sync>,
     vigilante: Arc<dyn Vigilante + Send + Sync>,
+    selector: Arc<dyn SelectorArchivos + Send + Sync>,
 }
 
 /// Con `--features simulado`: todo en memoria. No toca la resolución real,
 /// no escribe `sesion.json` ni `games.json`, no abre ni mira procesos. El
-/// "Juego de prueba" aparece a los ~4 s y se cierra a los ~20 s.
+/// "Juego de prueba" aparece a los ~4 s y se cierra a los ~20 s. Los juegos
+/// creados o editados se pierden al cerrar.
 #[cfg(feature = "simulado")]
 fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::simulado::{
-        LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria, RepoSesionMemoria, VigilanteSimulado,
+        LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria, RepoSesionMemoria,
+        SelectorArchivosSimulado, VigilanteSimulado,
     };
 
     registrar!("[reslaunch] modo simulado: no se toca la pantalla ni se abren juegos");
@@ -54,6 +57,8 @@ fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         juegos: Arc::new(RepoJuegosMemoria::con_ejemplos()),
         lanzador: Arc::new(lanzador),
         vigilante,
+        // "Elige" siempre el exe del "Juego de prueba", que el lanzador acepta.
+        selector: Arc::new(SelectorArchivosSimulado::new()),
     })
 }
 
@@ -62,7 +67,9 @@ fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
 #[cfg(all(windows, not(feature = "simulado")))]
 fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::json::{RepoJuegosJson, RepoSesionJson};
-    use adaptadores::windows::{LanzadorWindows, PantallaWindows, VigilanteWindows};
+    use adaptadores::windows::{
+        LanzadorWindows, PantallaWindows, SelectorArchivosWindows, VigilanteWindows,
+    };
 
     let carpeta = app.path().app_data_dir()?;
     std::fs::create_dir_all(&carpeta)?;
@@ -72,7 +79,28 @@ fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         juegos: Arc::new(RepoJuegosJson::new(carpeta.join("games.json"))),
         lanzador: Arc::new(LanzadorWindows::new()),
         vigilante: Arc::new(VigilanteWindows::new()),
+        selector: Arc::new(SelectorArchivosWindows::new(hwnd_principal(app))),
     })
+}
+
+/// `HWND` de la ventana `main` como número, para que el diálogo de elegir
+/// exe sea modal sobre ella. Si no se puede, `None`: el diálogo se abre sin
+/// dueño.
+#[cfg(all(windows, not(feature = "simulado")))]
+fn hwnd_principal(app: &tauri::App) -> Option<isize> {
+    let Some(ventana) = app.get_webview_window("main") else {
+        registrar!("[reslaunch] no está la ventana main: el diálogo se abre sin dueño");
+        return None;
+    };
+    match ventana.hwnd() {
+        Ok(hwnd) => Some(hwnd.0 as isize),
+        Err(error) => {
+            registrar!(
+                "[reslaunch] no se pudo obtener el HWND ({error}): el diálogo se abre sin dueño"
+            );
+            None
+        }
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -89,7 +117,7 @@ pub fn run() {
                 vigilante: a.vigilante,
                 notificador: Arc::new(NotificadorTauri::new(app.handle().clone())),
             };
-            let estado = Estado::new(puertos, TiemposVigilancia::default());
+            let estado = Estado::new(puertos, a.selector, TiemposVigilancia::default());
             // Síncrono: cuando React lea `estado_sesion`, la sesión vieja ya
             // se limpió. Sus eventos pueden perderse (React aún no escucha).
             estado.recuperar_al_arrancar();
@@ -103,6 +131,9 @@ pub fn run() {
             comandos::restaurar,
             comandos::estado_sesion,
             comandos::listar_juegos,
+            comandos::guardar_juego,
+            comandos::borrar_juego,
+            comandos::elegir_exe,
             comandos::jugar,
             comandos::detener,
         ])

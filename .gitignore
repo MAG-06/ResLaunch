@@ -32,6 +32,7 @@ docs/
 games.json
 sesion.json
 *.dañado
+*.antes.json
 
 # Secretos y configuración local
 .env

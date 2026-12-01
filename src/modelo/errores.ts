@@ -2,9 +2,9 @@
 
 import { CODIGOS, type ErrorApp } from "./tipos";
 
-export const MENSAJE_DESCONOCIDO = "Ocurrió un error inesperado. Inténtalo de nuevo.";
+const MENSAJE_DESCONOCIDO = "Ocurrió un error inesperado. Inténtalo de nuevo.";
 
-export function esErrorApp(valor: unknown): valor is ErrorApp {
+function esErrorApp(valor: unknown): valor is ErrorApp {
   if (typeof valor !== "object" || valor === null) return false;
   const v = valor as Record<string, unknown>;
   return (

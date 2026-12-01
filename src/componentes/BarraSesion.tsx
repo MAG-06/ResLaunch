@@ -3,7 +3,7 @@
 import { formatearModo } from "../modelo/modos";
 import type { ErrorApp, EstadoSesion, Sesion } from "../modelo/tipos";
 
-export const AVISO_NO_CERRAR =
+const AVISO_NO_CERRAR =
   "No cierres ResLaunch mientras juegas: tu juego volvería a la resolución normal.";
 
 interface Props {

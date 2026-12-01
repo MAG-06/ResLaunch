@@ -6,6 +6,7 @@ mod notificador_memoria;
 mod pantalla_simulada;
 mod repo_juegos_memoria;
 mod repo_sesion_memoria;
+mod selector_archivos_simulado;
 mod vigilante_simulado;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -15,6 +16,7 @@ pub use notificador_memoria::NotificadorMemoria;
 pub use pantalla_simulada::{Llamadas, PantallaSimulada};
 pub use repo_juegos_memoria::RepoJuegosMemoria;
 pub use repo_sesion_memoria::RepoSesionMemoria;
+pub use selector_archivos_simulado::SelectorArchivosSimulado;
 pub use vigilante_simulado::{Vida, VigilanteSimulado};
 
 /// Bloquea el `Mutex` aunque otro hilo haya entrado en pánico con él.

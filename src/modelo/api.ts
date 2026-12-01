@@ -10,6 +10,7 @@ import { normalizarError } from "./errores";
 import type {
   Juego,
   JuegoCerrado,
+  JuegoEntrada,
   JuegoDetectado,
   Manejadores,
   Modo,
@@ -51,6 +52,27 @@ export function estadoSesion(): Promise<Sesion> {
 
 export function listarJuegos(): Promise<Juego[]> {
   return llamar<Juego[]>("listar_juegos");
+}
+
+/**
+ * Crea (sin `id`) o edita un juego. Devuelve el juego como quedó guardado.
+ * `juego` va en snake_case, igual que llega de `listar_juegos`.
+ */
+export function guardarJuego(juego: JuegoEntrada): Promise<Juego> {
+  return llamar<Juego>("guardar_juego", { juego });
+}
+
+/** Quita el juego de la lista (no toca el juego en el disco). */
+export function borrarJuego(id: string): Promise<null> {
+  return llamar<null>("borrar_juego", { id });
+}
+
+/**
+ * Abre el diálogo de Windows para elegir un `.exe`. `null` = se canceló o ya
+ * había un diálogo abierto: no hay que cambiar nada.
+ */
+export function elegirExe(): Promise<string | null> {
+  return llamar<string | null>("elegir_exe");
 }
 
 /** Aplica el perfil del juego, lo abre y empieza a vigilarlo. */

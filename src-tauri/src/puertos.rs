@@ -53,8 +53,10 @@ pub trait Notificador {
     fn emitir(&self, evento: Evento);
 }
 
-/// Lista de juegos (en la app real, `games.json`). **Solo lectura**: crear,
-/// editar y borrar juegos todavía no está.
+/// Lista de juegos (en la app real, `games.json`).
+///
+/// `guardar` y `borrar` leen lo que hay antes de escribir: si está dañado (o
+/// un juego no es válido) devuelven `DATOS_INVALIDOS` y no escriben nada.
 pub trait RepoJuegos {
     /// Todos los juegos, ya validados. Error: `DATOS_INVALIDOS`.
     fn listar(&self) -> Result<Vec<Juego>, ErrorApp>;
@@ -63,6 +65,21 @@ pub trait RepoJuegos {
     fn buscar(&self, id: &str) -> Result<Option<Juego>, ErrorApp> {
         Ok(self.listar()?.into_iter().find(|j| j.id == id))
     }
+
+    /// Reemplaza el juego con el mismo `id` (en su posición) o, si no está,
+    /// lo agrega al final. Errores: `DATOS_INVALIDOS`, `FALLO_GUARDAR`.
+    fn guardar(&self, juego: &Juego) -> Result<(), ErrorApp>;
+
+    /// Quita el juego con ese `id`.
+    /// Errores: `JUEGO_NO_EXISTE`, `DATOS_INVALIDOS`, `FALLO_GUARDAR`.
+    fn borrar(&self, id: &str) -> Result<(), ErrorApp>;
+}
+
+/// Diálogo para elegir archivos. No falla: si el diálogo no se puede abrir,
+/// devuelve `None` y el detalle va al registro técnico.
+pub trait SelectorArchivos {
+    /// Ruta completa del `.exe` elegido, o `None` si se cancela.
+    fn elegir_exe(&self) -> Option<String>;
 }
 
 /// Abre el exe del juego (o su launcher). Es genérico: nada especial para

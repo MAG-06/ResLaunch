@@ -5,8 +5,9 @@
 //   responda, los eventos que lleguen se ignoran y la suscripción se quita en
 //   cuanto responde. Siempre queda un solo juego de listeners.
 // - Al montar: primero se pide la suscripción y después se lee `estado_sesion`.
-// - Después de `modo-restaurado`, `error` o una acción que falla, se vuelve a
-//   leer `estado_sesion` (y `marcaPantalla` avisa que se relea el modo).
+// - Después de `sesion-iniciada`, `juego-detectado`, `modo-restaurado`,
+//   `error` o una acción que falla, se vuelve a leer `estado_sesion` (y
+//   `marcaPantalla` avisa que se relea el modo).
 // - Mientras hay una sesión de juego, cerrar la ventana pide confirmación.
 
 import {
@@ -35,7 +36,7 @@ import { normalizarError } from "../modelo/errores";
 import type { EstadoSesion, Modo, Sesion } from "../modelo/tipos";
 import { INICIAL, esSesionDeJuego, reducir, type EstadoReducer } from "./sesionReducer";
 
-export const MENSAJE_CERRAR =
+const MENSAJE_CERRAR =
   "ResLaunch está vigilando tu juego. Si lo cierras, el juego vuelve a la resolución normal y se puede ver cortado.";
 
 export interface VistaSesion extends EstadoReducer {
@@ -75,8 +76,17 @@ export function SesionProvider({ children }: { children: ReactNode }) {
       if (activo) f();
     };
     const suscripcion = escuchar({
-      sesionIniciada: (p) => si(() => despachar({ tipo: "sesion-iniciada", juegoId: p.juego_id })),
-      juegoDetectado: (p) => si(() => despachar({ tipo: "juego-detectado", juegoId: p.juego_id })),
+      // La sesión pudo empezar sin pasar por la UI: se pregunta a Rust.
+      sesionIniciada: (p) =>
+        si(() => {
+          despachar({ tipo: "sesion-iniciada", juegoId: p.juego_id });
+          void refrescar();
+        }),
+      juegoDetectado: (p) =>
+        si(() => {
+          despachar({ tipo: "juego-detectado", juegoId: p.juego_id });
+          void refrescar();
+        }),
       juegoCerrado: (p) => si(() => despachar({ tipo: "juego-cerrado", juegoId: p.juego_id })),
       modoRestaurado: (p) =>
         si(() => {
