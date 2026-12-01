@@ -2,7 +2,8 @@
 //
 // La verdad la tiene Rust: `sesion` siempre es la última `Sesion` leída o
 // devuelta por un comando. Los eventos solo agregan lo que `Sesion` no dice
-// (si el juego ya apareció) y avisan que hay que volver a leer.
+// (si el juego ya apareció) y avisan que hay que volver a leer. Así la barra
+// también cambia cuando la sesión empieza sin pasar por la UI.
 
 import type { ErrorApp, EstadoSesion, Sesion } from "../modelo/tipos";
 
@@ -77,6 +78,18 @@ function estadoDe(sesion: Sesion): EstadoSesion {
   return sesion.activa ? "jugando" : "idle";
 }
 
+/**
+ * Empezó una sesión de juego (aunque `jugar` no haya salido de la UI): un
+ * error anterior ya no vale, y el estado lo vuelve a poner la próxima lectura
+ * de `estado_sesion`. Con una acción en curso no se toca nada: decide su
+ * respuesta.
+ */
+function sinErrorViejo(s: EstadoReducer): Pick<EstadoReducer, "estado" | "error"> {
+  if (esTransitorio(s.estado)) return { estado: s.estado, error: s.error };
+  const estado = s.estado === "error" ? (s.sesion ? estadoDe(s.sesion) : "idle") : s.estado;
+  return { estado, error: null };
+}
+
 export function reducir(s: EstadoReducer, a: Accion): EstadoReducer {
   switch (a.tipo) {
     case "inicio":
@@ -110,12 +123,13 @@ export function reducir(s: EstadoReducer, a: Accion): EstadoReducer {
     case "sesion-iniciada":
       return {
         ...s,
+        ...sinErrorViejo(s),
         juego: s.juego?.id === a.juegoId ? s.juego : { id: a.juegoId, detectado: false },
         marcaPantalla: s.marcaPantalla + 1,
       };
 
     case "juego-detectado":
-      return { ...s, juego: { id: a.juegoId, detectado: true } };
+      return { ...s, ...sinErrorViejo(s), juego: { id: a.juegoId, detectado: true } };
 
     case "juego-cerrado":
       return s.juego?.id === a.juegoId ? { ...s, juego: { ...s.juego, detectado: false } } : s;

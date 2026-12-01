@@ -18,8 +18,8 @@ body {
   margin: 0;
 }
 
-.prueba {
-  max-width: 560px;
+.app {
+  max-width: 640px;
   margin: 0 auto;
   padding: 24px 16px;
   display: flex;
@@ -180,15 +180,116 @@ select:disabled {
   gap: 8px;
 }
 
-.juegos li {
+.tarjeta-juego {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.inicial {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 1.2em;
+  background-color: #e3ecfb;
+  color: #1f4fa8;
+}
+
+.datos-juego {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.datos-juego .etiqueta {
+  align-self: flex-start;
+  margin: 2px 0 0;
+}
+
+.datos-juego .nota {
+  margin: 0;
+}
+
+.botones-juego {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+.encabezado {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-bottom: 8px;
 }
 
-.juegos .nota {
-  margin: 0 0 0 8px;
+.encabezado h2 {
+  margin: 0;
+}
+
+.formulario {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.campo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.campo-form > span:first-child,
+.campo-form > label {
+  font-weight: 500;
+}
+
+.campo-form .error,
+.campo-form .aviso,
+.campo-form .nota {
+  margin: 0;
+}
+
+.fila-campo {
+  display: flex;
+  gap: 8px;
+}
+
+.fila-campo input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ayuda {
+  color: #555;
+  font-size: 0.85em;
+}
+
+input[type="text"] {
+  border-radius: 8px;
+  border: 1px solid #ccc;
+  padding: 0.5em 0.75em;
+  font-size: 1em;
+  font-family: inherit;
+  color: #0f0f0f;
+  background-color: #ffffff;
+}
+
+input[aria-invalid="true"] {
+  border-color: #b00020;
+}
+
+input:disabled {
+  opacity: 0.6;
 }
 
 button.peligro {
@@ -231,5 +332,24 @@ button.peligro {
   button.peligro {
     border-color: #ff8a80;
     color: #ff8a80;
+  }
+
+  .inicial {
+    background-color: #24406f;
+    color: #d6e4ff;
+  }
+
+  .ayuda {
+    color: #bbb;
+  }
+
+  input[type="text"] {
+    color: #ffffff;
+    border-color: #555;
+    background-color: #0f0f0f98;
+  }
+
+  input[aria-invalid="true"] {
+    border-color: #ff8a80;
   }
 }

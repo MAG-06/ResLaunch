@@ -1,4 +1,4 @@
-//! `RepoJuegos` sobre `games.json`, de **solo lectura**.
+//! `RepoJuegos` sobre `games.json`.
 //!
 //! - Formato: `{ "version_esquema": 1, "juegos": [ ... ] }`.
 //! - Si no existe, se crea vacío (`create_new`: nunca pisa nada).
@@ -9,6 +9,10 @@
 //!   del juego y **sin** copia.
 //! - Se lee en cada llamada, así se puede editar a mano con la app abierta.
 //! - Se acepta un BOM UTF-8 al principio (lo agregan algunos editores).
+//! - `guardar` y `borrar` leen primero con `listar`: si no se puede (dañado o
+//!   un juego inválido) → `DATOS_INVALIDOS` y no se escribe nada. Si se
+//!   puede, cambian la lista y la escriben de forma atómica (temporal en la
+//!   misma carpeta + renombrar) con todos los campos de cada juego.
 //! - El detalle técnico va a stderr, nunca al mensaje.
 
 use std::ffi::OsString;
@@ -18,7 +22,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::dominio::{ErrorApp, Juego, validar_juegos};
+use super::escribir_atomico;
+use crate::dominio::{ErrorApp, Juego, poner_juego, quitar_juego, validar_juegos};
 use crate::puertos::RepoJuegos;
 
 const VERSION_ESQUEMA: u64 = 1;
@@ -90,6 +95,25 @@ impl RepoJuegosJson {
         }
     }
 
+    /// Escribe la lista completa de forma atómica. Error: `FALLO_GUARDAR`.
+    fn escribir(&self, juegos: Vec<Juego>) -> Result<(), ErrorApp> {
+        let archivo = Archivo {
+            version_esquema: VERSION_ESQUEMA,
+            juegos,
+        };
+        let json = serde_json::to_string_pretty(&archivo).map_err(|error| {
+            registrar!("[repo_juegos] no se pudo serializar la lista: {error}");
+            ErrorApp::fallo_guardar_juegos()
+        })?;
+        escribir_atomico(&self.ruta, json.as_bytes()).map_err(|error| {
+            registrar!(
+                "[repo_juegos] no se pudo escribir {}: {error}",
+                self.ruta.display()
+            );
+            ErrorApp::fallo_guardar_juegos()
+        })
+    }
+
     /// No se pudo leer el JSON: copia + `DATOS_INVALIDOS`.
     fn danado(&self, bytes: &[u8], motivo: &str) -> ErrorApp {
         registrar!(
@@ -142,13 +166,30 @@ impl RepoJuegos for RepoJuegosJson {
         }
         Ok(archivo.juegos)
     }
+
+    fn guardar(&self, juego: &Juego) -> Result<(), ErrorApp> {
+        let mut juegos = self.listar()?;
+        poner_juego(&mut juegos, juego);
+        validar_juegos(&juegos)?;
+        self.escribir(juegos)
+    }
+
+    fn borrar(&self, id: &str) -> Result<(), ErrorApp> {
+        let mut juegos = self.listar()?;
+        if !quitar_juego(&mut juegos, id) {
+            return Err(ErrorApp::juego_no_existe());
+        }
+        self.escribir(juegos)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use super::super::ruta_temporal;
     use super::*;
+    use crate::dominio::Perfil;
 
     /// Carpeta temporal propia de cada test (dentro de `std::env::temp_dir()`,
     /// nunca `%APPDATA%`). Se borra al terminar.
@@ -342,5 +383,187 @@ mod tests {
 
         assert!(error.mensaje.contains("«Mapa de caracteres»"), "{error}");
         assert!(!repo.ruta_danada().exists());
+    }
+
+    fn juego_nuevo(id: &str) -> Juego {
+        Juego {
+            id: id.into(),
+            nombre: format!("Juego {id}"),
+            ruta_exe: format!(r"C:\Juegos\{id}.exe"),
+            argumentos: String::new(),
+            proceso_vigilar: String::new(),
+            portada: None,
+            perfil: Perfil {
+                monitor_id: "principal".into(),
+                ancho: 1280,
+                alto: 720,
+                hz: 60,
+            },
+            creado: "2026-11-30T10:00:00Z".into(),
+            actualizado: "2026-11-30T10:00:00Z".into(),
+        }
+    }
+
+    fn ids(repo: &RepoJuegosJson) -> Vec<String> {
+        repo.listar().unwrap().into_iter().map(|j| j.id).collect()
+    }
+
+    #[test]
+    fn guardar_nuevo_va_al_final_y_se_relee_igual() {
+        let dir = CarpetaTemporal::nueva();
+        let (repo, ruta) = dir.repo(Some(EJEMPLO));
+        let nuevo = juego_nuevo("nuevo");
+
+        repo.guardar(&nuevo).unwrap();
+
+        assert_eq!(ids(&repo), ["brawlhalla", "charmap", "nuevo"]);
+        assert_eq!(repo.buscar("nuevo").unwrap(), Some(nuevo));
+        assert!(!ruta_temporal(&ruta).exists(), "no queda el temporal");
+    }
+
+    #[test]
+    fn el_archivo_escrito_tiene_version_y_todos_los_campos() {
+        let dir = CarpetaTemporal::nueva();
+        let (repo, ruta) = dir.repo(None);
+        repo.guardar(&juego_nuevo("uno")).unwrap();
+
+        let valor: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&ruta).unwrap()).unwrap();
+        assert_eq!(valor["version_esquema"], 1);
+        let juego = valor["juegos"][0].as_object().unwrap();
+        let mut campos: Vec<&str> = juego.keys().map(String::as_str).collect();
+        campos.sort_unstable();
+        assert_eq!(
+            campos,
+            [
+                "actualizado",
+                "argumentos",
+                "creado",
+                "id",
+                "nombre",
+                "perfil",
+                "portada",
+                "proceso_vigilar",
+                "ruta_exe"
+            ]
+        );
+        assert!(juego["portada"].is_null());
+    }
+
+    #[test]
+    fn guardar_uno_que_existe_lo_reemplaza_en_su_lugar() {
+        let dir = CarpetaTemporal::nueva();
+        let (repo, _) = dir.repo(Some(EJEMPLO));
+        let mut brawl = repo.buscar("brawlhalla").unwrap().unwrap();
+        brawl.nombre = "Brawl editado".into();
+
+        repo.guardar(&brawl).unwrap();
+
+        assert_eq!(ids(&repo), ["brawlhalla", "charmap"]);
+        assert_eq!(repo.listar().unwrap()[0].nombre, "Brawl editado");
+    }
+
+    #[test]
+    fn borrar_quita_y_si_no_esta_da_juego_no_existe_sin_escribir() {
+        let dir = CarpetaTemporal::nueva();
+        let (repo, ruta) = dir.repo(Some(EJEMPLO));
+
+        repo.borrar("brawlhalla").unwrap();
+        assert_eq!(ids(&repo), ["charmap"]);
+
+        let antes = fs::read(&ruta).unwrap();
+        assert!(
+            repo.borrar("no-esta")
+                .unwrap_err()
+                .es(ErrorApp::JUEGO_NO_EXISTE)
+        );
+        assert_eq!(fs::read(&ruta).unwrap(), antes);
+    }
+
+    #[test]
+    fn danado_guardar_y_borrar_dan_datos_invalidos_y_no_cambia_ni_un_byte() {
+        let dir = CarpetaTemporal::nueva();
+        let roto = r#"{ "version_esquema": 1, "juegos": [ roto"#;
+        let (repo, ruta) = dir.repo(Some(roto));
+
+        let guardar = repo.guardar(&juego_nuevo("x")).unwrap_err();
+        let borrar = repo.borrar("brawlhalla").unwrap_err();
+
+        assert!(guardar.es(ErrorApp::DATOS_INVALIDOS));
+        assert!(borrar.es(ErrorApp::DATOS_INVALIDOS));
+        assert_eq!(fs::read(&ruta).unwrap(), roto.as_bytes());
+        assert!(!ruta_temporal(&ruta).exists());
+        // La copia la sigue haciendo la lectura.
+        assert_eq!(fs::read_to_string(repo.ruta_danada()).unwrap(), roto);
+    }
+
+    #[test]
+    fn un_juego_invalido_en_el_archivo_bloquea_la_escritura() {
+        let dir = CarpetaTemporal::nueva();
+        let contenido = EJEMPLO.replace(r#""id": "charmap""#, r#""id": """#);
+        let (repo, ruta) = dir.repo(Some(&contenido));
+
+        assert!(
+            repo.guardar(&juego_nuevo("x"))
+                .unwrap_err()
+                .es(ErrorApp::DATOS_INVALIDOS)
+        );
+        assert!(
+            repo.borrar("brawlhalla")
+                .unwrap_err()
+                .es(ErrorApp::DATOS_INVALIDOS)
+        );
+        assert_eq!(fs::read_to_string(&ruta).unwrap(), contenido);
+    }
+
+    #[test]
+    fn si_no_se_puede_escribir_da_fallo_guardar_y_el_archivo_queda_igual() {
+        let dir = CarpetaTemporal::nueva();
+        let (repo, ruta) = dir.repo(Some(EJEMPLO));
+        // El temporal no se puede crear: en su lugar hay una carpeta.
+        fs::create_dir(ruta_temporal(&ruta)).unwrap();
+
+        let guardar = repo.guardar(&juego_nuevo("x")).unwrap_err();
+        let borrar = repo.borrar("charmap").unwrap_err();
+
+        for error in [guardar, borrar] {
+            assert!(error.es(ErrorApp::FALLO_GUARDAR), "{error}");
+            assert_eq!(error.mensaje, "No se pudo guardar la lista de juegos.");
+        }
+        assert_eq!(fs::read_to_string(&ruta).unwrap(), EJEMPLO);
+    }
+
+    #[test]
+    fn escribir_normaliza_un_archivo_a_mano_con_bom_sin_cambiar_los_valores() {
+        let dir = CarpetaTemporal::nueva();
+        let (repo, ruta) = dir.repo(Some(&format!("\u{feff}{EJEMPLO}")));
+        let antes = repo.listar().unwrap();
+
+        repo.guardar(&juego_nuevo("nuevo")).unwrap();
+
+        let bytes = fs::read(&ruta).unwrap();
+        assert!(!bytes.starts_with("\u{feff}".as_bytes()), "sin BOM");
+        let valor: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        // charmap estaba escrito sin los campos opcionales: ahora los tiene.
+        let charmap = &valor["juegos"][1];
+        assert_eq!(charmap["id"], "charmap");
+        assert_eq!(charmap["argumentos"], "");
+        assert_eq!(charmap["proceso_vigilar"], "");
+        assert!(charmap["portada"].is_null());
+        assert_eq!(charmap["creado"], "");
+        assert_eq!(charmap["actualizado"], "");
+        // Mismos valores y orden de los que ya estaban; el nuevo al final.
+        let despues = repo.listar().unwrap();
+        assert_eq!(despues[..2], antes[..]);
+        assert_eq!(despues[2].id, "nuevo");
+    }
+
+    #[test]
+    fn guardar_sin_archivo_lo_crea_con_el_juego() {
+        let dir = CarpetaTemporal::nueva();
+        let (repo, ruta) = dir.repo(None);
+        repo.guardar(&juego_nuevo("solo")).unwrap();
+        assert!(ruta.exists());
+        assert_eq!(ids(&repo), ["solo"]);
     }
 }

@@ -1,12 +1,15 @@
 use std::sync::Mutex;
 
 use super::bloquear;
-use crate::dominio::{ErrorApp, Juego, MONITOR_PRINCIPAL, Perfil, validar_juegos};
+use crate::dominio::{
+    ErrorApp, Juego, MONITOR_PRINCIPAL, Perfil, poner_juego, quitar_juego, validar_juegos,
+};
 use crate::puertos::RepoJuegos;
 
-/// `RepoJuegos` en memoria, de solo lectura como el de JSON. Valida igual
-/// (`DATOS_INVALIDOS` con el nombre del juego) y se le puede forzar un
-/// `games.json` dañado.
+/// `RepoJuegos` en memoria. Se comporta como el de JSON: valida igual
+/// (`DATOS_INVALIDOS` con el nombre del juego), con datos dañados no escribe
+/// nada, y se le pueden forzar un `games.json` dañado y `FALLO_GUARDAR`.
+/// Lo guardado se pierde al cerrar.
 pub struct RepoJuegosMemoria {
     estado: Mutex<Estado>,
 }
@@ -14,6 +17,8 @@ pub struct RepoJuegosMemoria {
 struct Estado {
     juegos: Vec<Juego>,
     danado: bool,
+    fallo_guardar: bool,
+    escrituras: usize,
 }
 
 impl RepoJuegosMemoria {
@@ -27,6 +32,8 @@ impl RepoJuegosMemoria {
             estado: Mutex::new(Estado {
                 juegos,
                 danado: false,
+                fallo_guardar: false,
+                escrituras: 0,
             }),
         }
     }
@@ -64,15 +71,122 @@ impl RepoJuegosMemoria {
     pub fn forzar_danado(&self, danado: bool) {
         bloquear(&self.estado).danado = danado;
     }
-}
 
-impl RepoJuegos for RepoJuegosMemoria {
-    fn listar(&self) -> Result<Vec<Juego>, ErrorApp> {
-        let estado = bloquear(&self.estado);
+    /// Con `true`, `guardar` y `borrar` devuelven `FALLO_GUARDAR` sin cambiar
+    /// nada.
+    pub fn forzar_fallo_guardar(&self, fallar: bool) {
+        bloquear(&self.estado).fallo_guardar = fallar;
+    }
+
+    /// Cuántas veces se escribió con éxito (para comprobar "sin escribir").
+    pub fn escrituras(&self) -> usize {
+        bloquear(&self.estado).escrituras
+    }
+
+    /// Lee como `listar`, con el estado ya bloqueado.
+    fn leer(estado: &Estado) -> Result<Vec<Juego>, ErrorApp> {
         if estado.danado {
             return Err(ErrorApp::juegos_danados());
         }
         validar_juegos(&estado.juegos)?;
         Ok(estado.juegos.clone())
+    }
+
+    /// Escribe la lista nueva, salvo que se haya forzado el fallo.
+    fn escribir(estado: &mut Estado, juegos: Vec<Juego>) -> Result<(), ErrorApp> {
+        if estado.fallo_guardar {
+            return Err(ErrorApp::fallo_guardar_juegos());
+        }
+        estado.juegos = juegos;
+        estado.escrituras += 1;
+        Ok(())
+    }
+}
+
+impl RepoJuegos for RepoJuegosMemoria {
+    fn listar(&self) -> Result<Vec<Juego>, ErrorApp> {
+        Self::leer(&bloquear(&self.estado))
+    }
+
+    fn guardar(&self, juego: &Juego) -> Result<(), ErrorApp> {
+        let mut estado = bloquear(&self.estado);
+        let mut juegos = Self::leer(&estado)?;
+        poner_juego(&mut juegos, juego);
+        validar_juegos(&juegos)?;
+        Self::escribir(&mut estado, juegos)
+    }
+
+    fn borrar(&self, id: &str) -> Result<(), ErrorApp> {
+        let mut estado = bloquear(&self.estado);
+        let mut juegos = Self::leer(&estado)?;
+        if !quitar_juego(&mut juegos, id) {
+            return Err(ErrorApp::juego_no_existe());
+        }
+        Self::escribir(&mut estado, juegos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(repo: &RepoJuegosMemoria) -> Vec<String> {
+        repo.listar().unwrap().into_iter().map(|j| j.id).collect()
+    }
+
+    #[test]
+    fn guarda_al_final_reemplaza_en_su_lugar_y_borra() {
+        let repo = RepoJuegosMemoria::con_ejemplos();
+        repo.guardar(&RepoJuegosMemoria::juego("nuevo", "Nuevo", "n.exe"))
+            .unwrap();
+        assert_eq!(ids(&repo), ["juego-demo", "juego-sin-exe", "nuevo"]);
+
+        let editado = RepoJuegosMemoria::juego(RepoJuegosMemoria::ID_DEMO, "Otro", "o.exe");
+        repo.guardar(&editado).unwrap();
+        assert_eq!(ids(&repo), ["juego-demo", "juego-sin-exe", "nuevo"]);
+        assert_eq!(repo.listar().unwrap()[0].nombre, "Otro");
+
+        repo.borrar("juego-sin-exe").unwrap();
+        assert_eq!(ids(&repo), ["juego-demo", "nuevo"]);
+        assert!(
+            repo.borrar("no-esta")
+                .unwrap_err()
+                .es(ErrorApp::JUEGO_NO_EXISTE)
+        );
+        assert_eq!(repo.escrituras(), 3);
+    }
+
+    #[test]
+    fn danado_o_fallo_no_cambian_nada() {
+        let repo = RepoJuegosMemoria::con_ejemplos();
+        let nuevo = RepoJuegosMemoria::juego("nuevo", "Nuevo", "n.exe");
+
+        repo.forzar_danado(true);
+        assert!(
+            repo.guardar(&nuevo)
+                .unwrap_err()
+                .es(ErrorApp::DATOS_INVALIDOS)
+        );
+        assert!(
+            repo.borrar(RepoJuegosMemoria::ID_DEMO)
+                .unwrap_err()
+                .es(ErrorApp::DATOS_INVALIDOS)
+        );
+        repo.forzar_danado(false);
+
+        repo.forzar_fallo_guardar(true);
+        assert!(
+            repo.guardar(&nuevo)
+                .unwrap_err()
+                .es(ErrorApp::FALLO_GUARDAR)
+        );
+        assert!(
+            repo.borrar(RepoJuegosMemoria::ID_DEMO)
+                .unwrap_err()
+                .es(ErrorApp::FALLO_GUARDAR)
+        );
+
+        assert_eq!(ids(&repo), ["juego-demo", "juego-sin-exe"]);
+        assert_eq!(repo.escrituras(), 0);
     }
 }

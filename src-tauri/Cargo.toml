@@ -1,6 +1,6 @@
 [package]
 name = "reslaunch"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cambia la resolución del monitor al abrir un juego y la restaura al cerrarlo (Windows, Tauri 2 + React)."
 authors = ["MAG-06"]
 repository = "https://github.com/MAG-06/ResLaunch"
@@ -24,15 +24,21 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# `id` de los juegos nuevos (UUID v4). Ya venía en el árbol por Tauri.
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-# Pantalla (EnumDisplayDevicesW, EnumDisplaySettingsW, ChangeDisplaySettingsExW)
-# y vigilante (CreateToolhelp32Snapshot, Process32FirstW/NextW, CloseHandle).
+# Pantalla (EnumDisplayDevicesW, EnumDisplaySettingsW, ChangeDisplaySettingsExW),
+# vigilante (CreateToolhelp32Snapshot, Process32FirstW/NextW, CloseHandle) y
+# diálogo para elegir el exe (IFileOpenDialog).
 # Ya venía en el árbol por Tauri/WebView2.
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
 ] }
 
 

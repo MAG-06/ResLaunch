@@ -13,6 +13,12 @@
 //! documentado si Windows ata el modo temporal (`CDS_FULLSCREEN`) al hilo que
 //! lo pidió; con un comando `async` el modo se mantiene toda la partida
 //! (probado en real). Los de solo lectura son rápidos y quedan síncronos.
+//! `guardar_juego` y `borrar_juego` no cambian la pantalla, pero esperan el
+//! turno (que `aplicar_modo` o `jugar` pueden tener unos segundos): son
+//! `async` para no congelar la ventana mientras esperan.
+//!
+//! `invoke("guardar_juego", { juego })`: los campos de `juego` van en
+//! snake_case, igual que en la respuesta de `listar_juegos`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,10 +26,11 @@ use std::time::Duration;
 use tauri::State;
 
 use crate::casos_uso::{
-    AplicarModo, Consultas, ControlSesion, IniciarJuego, PuertosJuego, RecuperarSesion,
-    TerminarSesion, TiemposVigilancia,
+    AplicarModo, Consultas, ControlSesion, GestionarJuegos, IniciarJuego, PuertosJuego,
+    RecuperarSesion, TerminarSesion, TiemposVigilancia,
 };
-use crate::dominio::{ErrorApp, Juego, Modo, Monitor, Sesion};
+use crate::dominio::{ErrorApp, Juego, JuegoEntrada, Modo, Monitor, Sesion};
+use crate::puertos::SelectorArchivos;
 
 /// Cuánto se espera el turno al cerrar la app antes de saltarse la limpieza.
 const ESPERA_AL_SALIR: Duration = Duration::from_millis(300);
@@ -35,26 +42,44 @@ pub struct Estado {
     terminar: TerminarSesion,
     recuperar: RecuperarSesion,
     jugar: IniciarJuego,
-    /// Turno compartido con `jugar`, `detener` y el hilo de vigilancia.
+    gestionar: GestionarJuegos,
+    /// Solo abre un diálogo: no toca `games.json` ni la sesión, así que no
+    /// necesita caso de uso ni turno.
+    selector: Arc<dyn SelectorArchivos + Send + Sync>,
+    /// Turno compartido con `jugar`, `detener`, `gestionar` y el hilo de
+    /// vigilancia.
     control: Arc<ControlSesion>,
 }
 
 impl Estado {
-    pub fn new(puertos: PuertosJuego, tiempos: TiemposVigilancia) -> Self {
+    pub fn new(
+        puertos: PuertosJuego,
+        selector: Arc<dyn SelectorArchivos + Send + Sync>,
+        tiempos: TiemposVigilancia,
+    ) -> Self {
         let control = Arc::new(ControlSesion::new());
         let PuertosJuego {
             pantalla,
             repo,
             juegos,
+            lanzador,
             notificador,
             ..
         } = &puertos;
+        let gestionar = GestionarJuegos::new(
+            juegos.clone(),
+            repo.clone(),
+            lanzador.clone(),
+            control.clone(),
+        );
         Self {
             consultas: Consultas::new(pantalla.clone(), repo.clone(), juegos.clone()),
             aplicar: AplicarModo::new(pantalla.clone(), repo.clone()),
             terminar: TerminarSesion::new(pantalla.clone(), repo.clone()),
             recuperar: RecuperarSesion::new(pantalla.clone(), repo.clone(), notificador.clone()),
             jugar: IniciarJuego::new(puertos, control.clone(), tiempos),
+            gestionar,
+            selector,
             control,
         }
     }
@@ -125,6 +150,30 @@ pub fn estado_sesion(estado: State<'_, Estado>) -> Result<Sesion, ErrorApp> {
 #[tauri::command]
 pub fn listar_juegos(estado: State<'_, Estado>) -> Result<Vec<Juego>, ErrorApp> {
     estado.consultas.listar_juegos()
+}
+
+/// Sin `id` crea y con `id` edita. Devuelve el juego como quedó guardado.
+#[tauri::command]
+pub async fn guardar_juego(
+    estado: State<'_, Estado>,
+    juego: JuegoEntrada,
+) -> Result<Juego, ErrorApp> {
+    estado.gestionar.guardar(&juego)
+}
+
+/// Responde `null` si se borró.
+#[tauri::command]
+pub async fn borrar_juego(estado: State<'_, Estado>, id: String) -> Result<(), ErrorApp> {
+    estado.gestionar.borrar(&id)
+}
+
+/// Abre el diálogo de Windows para elegir un `.exe`. Responde la ruta o
+/// `null` si se cancela o el diálogo falla (nunca da error: el `Result` es
+/// solo porque Tauri lo pide en los comandos `async` con `State`). Es `async`
+/// para que el diálogo no frene el hilo de la ventana; no toma el turno.
+#[tauri::command]
+pub async fn elegir_exe(estado: State<'_, Estado>) -> Result<Option<String>, ErrorApp> {
+    Ok(estado.selector.elegir_exe())
 }
 
 /// Responde en cuanto el juego se lanzó; la vigilancia sigue en su hilo

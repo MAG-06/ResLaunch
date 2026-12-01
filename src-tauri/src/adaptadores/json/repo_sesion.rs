@@ -6,11 +6,13 @@
 //!   `DATOS_INVALIDOS` y el archivo queda como estaba.
 //! - El detalle técnico (rutas, errores de E/S) va a stderr, nunca al mensaje.
 
-use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::PathBuf;
 
+use super::escribir_atomico;
+#[cfg(test)]
+use super::ruta_temporal;
 use crate::dominio::{ErrorApp, Sesion};
 use crate::puertos::RepoSesion;
 
@@ -25,32 +27,10 @@ impl RepoSesionJson {
         Self { ruta }
     }
 
+    #[cfg(test)]
     fn ruta_temporal(&self) -> PathBuf {
-        let mut nombre = OsString::from(self.ruta.as_os_str());
-        nombre.push(".tmp");
-        PathBuf::from(nombre)
+        ruta_temporal(&self.ruta)
     }
-
-    fn escribir_atomico(&self, contenido: &[u8]) -> io::Result<()> {
-        if let Some(carpeta) = self.ruta.parent()
-            && !carpeta.as_os_str().is_empty()
-        {
-            fs::create_dir_all(carpeta)?;
-        }
-        let temporal = self.ruta_temporal();
-        let resultado = escribir_y_sincronizar(&temporal, contenido)
-            .and_then(|()| fs::rename(&temporal, &self.ruta));
-        if resultado.is_err() {
-            let _ = fs::remove_file(&temporal);
-        }
-        resultado
-    }
-}
-
-fn escribir_y_sincronizar(ruta: &Path, contenido: &[u8]) -> io::Result<()> {
-    let mut archivo = File::create(ruta)?;
-    archivo.write_all(contenido)?;
-    archivo.sync_all()
 }
 
 impl RepoSesion for RepoSesionJson {
@@ -83,7 +63,7 @@ impl RepoSesion for RepoSesionJson {
             registrar!("[repo_sesion] no se pudo serializar la sesión: {error}");
             ErrorApp::fallo_guardar()
         })?;
-        self.escribir_atomico(json.as_bytes()).map_err(|error| {
+        escribir_atomico(&self.ruta, json.as_bytes()).map_err(|error| {
             registrar!(
                 "[repo_sesion] no se pudo escribir {}: {error}",
                 self.ruta.display()
