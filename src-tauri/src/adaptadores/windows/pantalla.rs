@@ -223,7 +223,7 @@ struct ModoCrudo {
     bpp: u32,
 }
 
-/// Criterio acordado: solo modos de 32 bpp (si no hay ninguno, todos) y sin
+/// Criterio: solo modos de 32 bpp (si no hay ninguno, todos) y sin
 /// `hz` 0 o 1 ("frecuencia por defecto del hardware"). Los repetidos (por
 /// bpp, `dmDisplayFixedOutput` u orientación) los quita el caso de uso.
 fn filtrar_modos(crudos: Vec<ModoCrudo>) -> Vec<Modo> {

@@ -12,10 +12,14 @@ Aplicación de escritorio para Windows (Tauri 2 + React) que cambia la resoluci�
 - **Detener:** restaura la pantalla sin cerrar el juego.
 - Al arrancar, si quedó una sesión vieja (la app se cerró o la mataron), la limpia o restaura.
 - Si el monitor de la sesión ya no existe (cambió el driver o se desconectó), restaura en el principal.
-- La lista de juegos se lee de `games.json` (ver más abajo). Por ahora se edita a mano.
-- La interfaz sigue siendo la pantalla de prueba. Ya tiene una barra de sesión con eventos, Jugar y Detener con una lista de juegos de prueba, y confirmaciones para no dejar el juego "cortado". Falta la biblioteca de juegos (por ahora se usa una pantalla de prueba).
+- **Biblioteca de juegos:** agregar, editar y borrar juegos desde la app (con el diálogo de Windows para elegir el `.exe`). Se guardan en `games.json` (ver más abajo).
+- No se puede editar ni borrar el juego que se está jugando (`JUEGO_EN_USO`).
+- **Probar perfil** desde el editor: aplica el modo elegido para verlo antes de jugar; se vuelve atrás con Restaurar.
+- Barra de sesión siempre visible, con confirmaciones para no dejar el juego "cortado".
 
-Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `listar_juegos`, `jugar` y `detener`.
+**Todavía no:** portadas (cada juego muestra la inicial de su nombre).
+
+Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `jugar` y `detener`.
 Eventos: `sesion-iniciada`, `juego-detectado`, `juego-cerrado`, `modo-restaurado` y `error`.
 
 ## Requisitos
@@ -33,7 +37,12 @@ npm install
 
 ### Modo simulado (recomendado para desarrollar)
 
-Todo es falso y en memoria: pantalla, sesión, juegos y procesos. **No toca la resolución real**, no escribe `sesion.json` ni `games.json` y no abre ningún programa. Trae dos juegos de ejemplo: "Juego de prueba", que "aparece" a los ~4 s y "se cierra" a los ~22 s, y "Juego sin exe", que da `EXE_NO_EXISTE`.
+Todo es falso y en memoria: pantalla, sesión, juegos, procesos y el diálogo para elegir el exe. **No toca la resolución real**, no escribe `sesion.json` ni `games.json` y no abre ningún programa ni ventana de Windows.
+
+- El monitor es un "Pantalla 1" falso a 1920x1080 @ 60 Hz con 1440x1080 disponible.
+- Trae dos juegos de ejemplo: "Juego de prueba", que "aparece" a los ~4 s y "se cierra" solo a los ~22 s, y "Juego sin exe", que da `EXE_NO_EXISTE` al jugar o al guardar.
+- **Buscar…** devuelve siempre `C:\Juegos\Demo\demo.exe` (la ruta del "Juego de prueba").
+- Los juegos que se crean o editan se pierden al cerrar la app.
 
 ```powershell
 npm run tauri dev -- --features simulado
@@ -41,7 +50,7 @@ npm run tauri dev -- --features simulado
 
 ### Modo real
 
-> ⚠️ **Advertencia:** el modo real **cambia la resolución de tu pantalla** cuando se aplica un modo. El cambio es temporal (no se guarda en la configuración de Windows) y se deshace con "restaurar". Si algo sale mal, cerrar sesión o reiniciar Windows vuelve a la resolución configurada.
+> ⚠️ **Advertencia:** el modo real **cambia la resolución de tu pantalla** cuando se aplica un modo. El cambio es temporal (no se guarda en la configuración de Windows) y se deshace con **Restaurar** o **Detener** en la barra. Si algo sale mal, cerrar sesión o reiniciar Windows vuelve a la resolución configurada.
 
 ```powershell
 npm run tauri dev
@@ -59,7 +68,7 @@ El exe queda en `src-tauri\target\debug\reslaunch.exe`.
 
 ## `games.json`
 
-Se crea vacío la primera vez que la app lo necesita. Por ahora se edita a mano, con la app cerrada o abierta (se vuelve a leer cada vez):
+Se crea vacío la primera vez que la app lo necesita. La app lo escribe al crear, editar o borrar juegos; también se puede editar a mano, con la app cerrada o abierta (se vuelve a leer cada vez). Este es el formato, como referencia:
 
 ```json
 {
@@ -90,38 +99,56 @@ Se crea vacío la primera vez que la app lo necesita. Por ahora se edita a mano,
 - **`argumentos`**: la línea de comandos, tal cual. `steam.exe -applaunch <id de la app>` abre un juego de Steam.
 - **`proceso_vigilar`**: el proceso real del juego, que es el que se vigila (por ejemplo, `Brawlhalla.exe` y no `steam.exe`). Si está vacío, se usa el nombre del archivo de `ruta_exe`. No importan las mayúsculas.
 - **`perfil`**: el modo que se aplica al jugar. Conviene `"monitor_id": "principal"`: el `DeviceName` (`\\.\DISPLAY1`) puede cambiar al reinstalar el driver de video.
-- Pueden faltar `argumentos`, `proceso_vigilar`, `portada`, `creado` y `actualizado`.
-- Si el archivo no se puede leer (JSON roto o `version_esquema` distinta de 1), la app da `DATOS_INVALIDOS`, **no lo toca** y guarda una copia en `games.json.dañado`. Si un juego tiene datos inválidos (`id` vacío o repetido, `ruta_exe` vacía, `ancho`/`alto`/`hz` en 0), el error dice cuál es.
+- Pueden faltar `argumentos`, `proceso_vigilar`, `portada`, `creado` y `actualizado`. `creado` y `actualizado` los pone la app (ISO 8601 UTC), y el `id` de un juego nuevo es un UUID.
+- Cuando la app escribe el archivo, lo hace de forma atómica (un temporal en la misma carpeta que después se renombra) y con todos los campos de cada juego. Un archivo escrito a mano queda con los mismos juegos y valores, pero con otro formato: sin BOM, con todos los campos y sin campos extra.
+- Si el archivo no se puede leer (JSON roto o `version_esquema` distinta de 1), la app da `DATOS_INVALIDOS`, **no lo toca** (tampoco al guardar o borrar) y guarda una copia en `games.json.dañado`. Si un juego tiene datos inválidos (`id` vacío o repetido, `ruta_exe` vacía, `ancho`/`alto`/`hz` en 0), el error dice cuál es, y no se puede guardar ni borrar hasta corregirlo.
 
-## Pantalla de prueba
+## Uso
 
-Al abrir la app aparece una pantalla de prueba temporal (más adelante la reemplaza la biblioteca de juegos):
+### Barra de sesión
 
-- **Barra de sesión** (arriba, siempre visible):
-  - Muestra el estado: `Sin cambios`, `Aplicando…`, `Modo aplicado`, `Esperando el juego…`, `Jugando`, `Restaurando…` o `Error`.
-  - Si hay una sesión activa, muestra el juego activo y el modo original guardado.
-  - También muestra el mensaje del último error, incluidos los que llegan por evento, como `PROCESO_NO_DETECTADO` y `FALLO_RESTAURAR`.
-  - En una sesión de juego aparece **Detener**, junto con el aviso "No cierres ResLaunch mientras juegas…".
-  - En una sesión de "Aplicar" aparece **Restaurar**.
-- **Monitor**: muestra el nombre ("Pantalla 1") y el modo actual del monitor principal. Se vuelve a leer cada vez que la resolución pudo cambiar, ya sea por una acción, un evento o un error.
-- **Cambiar modo**:
-  - Un selector con los modos del monitor. Viene preseleccionado **1440x1080** con el Hz actual del monitor si existe y, si no, con el Hz más alto disponible.
-  - Si el monitor no ofrece 1440x1080, avisa que hay que crearla como resolución personalizada en el panel de tu tarjeta gráfica (AMD Software, Panel de control de NVIDIA…).
-  - **Aplicar** se deshabilita si el modo elegido es el que ya está puesto, si hay una sesión activa o si hay una acción en curso.
-- **Juegos (prueba)**:
-  - Lista solo de lectura de `games.json`, con el nombre, el perfil (`1440x1080 @ 144`) y un botón **Jugar**. Jugar se deshabilita si hay una sesión activa.
-  - Si no hay juegos, dice "No hay juegos en games.json". Si el archivo está dañado, muestra el mensaje de `DATOS_INVALIDOS`.
-- **Confirmaciones**, con un modal propio:
-  - **Detener** pregunta antes si el juego ya se detectó o si no se sabe. Si todavía se está esperando el juego, detiene sin preguntar.
-  - **Cerrar la ventana** durante una sesión de juego pregunta "Cerrar igual" o "Cancelar".
-  - Si algo falla en esa pregunta, la ventana se cierra igual.
+Arriba de todo, siempre visible:
 
-En modo simulado, el monitor es un "Pantalla 1" falso a 1920x1080 @ 60 Hz con 1440x1080 disponible. Hay dos juegos:
+- Muestra el estado: `Sin cambios`, `Aplicando…`, `Modo aplicado`, `Esperando el juego…`, `Jugando`, `Restaurando…` o `Error`.
+- Si hay una sesión activa, muestra el juego y el modo original guardado.
+- También muestra el último error, incluidos los que llegan solos, como `PROCESO_NO_DETECTADO` y `FALLO_RESTAURAR`.
+- En una sesión de juego aparece **Detener** (con el aviso "No cierres ResLaunch mientras juegas…"). Detener pregunta antes si el juego ya apareció o si no se sabe.
+- Después de **Probar perfil** aparece **Restaurar**.
+- Cerrar la ventana durante una sesión de juego pregunta "Cerrar igual" o "Cancelar".
 
-- "Juego de prueba": aparece a los ~4 s y se cierra solo a los ~22 s.
-- "Juego sin exe": da `EXE_NO_EXISTE`.
+### Biblioteca
 
-Se puede probar todo sin tocar la pantalla real.
+- Cada juego muestra su inicial, el nombre, el perfil (`1440x1080 @ 144 · Principal`) y los botones **Jugar**, **Editar** y **Borrar**.
+- **Jugar** se deshabilita mientras hay cualquier sesión activa.
+- **Editar** y **Borrar** se deshabilitan en el juego que se está jugando. ResLaunch nunca cierra el juego: mientras siga abierto, la sesión sigue activa.
+- **Borrar** pregunta antes. Solo quita el juego de ResLaunch; no toca nada en el disco.
+- Si `games.json` está dañado, se muestra el error y no se puede agregar hasta corregirlo.
+
+### Agregar un juego
+
+1. **Agregar juego**.
+2. **Nombre**: como quieras que aparezca.
+3. **Programa**: escribe la ruta o usa **Buscar…**. Puede ser el juego o un launcher.
+4. **Argumentos** (opcional): la línea de comandos del programa.
+5. **Proceso a vigilar** (opcional): el `.exe` real del juego. Hace falta cuando el programa es un launcher; si queda vacío, se vigila el propio programa.
+6. **Monitor**: "Principal" (lo normal) o "Pantalla N". Si el perfil apunta a un monitor que no está conectado, aparece como "No conectado" y se conserva.
+7. **Modo**: viene preseleccionado **1440x1080** con el Hz actual del monitor si existe y, si no, con el Hz más alto. Si el monitor no ofrece 1440x1080, avisa que hay que crearla como resolución personalizada en el panel de tu tarjeta gráfica (AMD Software, Panel de control de NVIDIA…).
+8. **Probar perfil** (opcional): aplica el modo ahora para verlo. Cuando termines, dale **Restaurar** en la barra.
+9. **Guardar**. Si el programa no existe, el error aparece junto al campo.
+
+Ejemplo con un juego de Steam (Brawlhalla):
+
+| Campo | Valor |
+|---|---|
+| Programa | `C:\Program Files (x86)\Steam\steam.exe` |
+| Argumentos | `-applaunch 291550` |
+| Proceso a vigilar | `Brawlhalla.exe` |
+| Monitor | Principal |
+| Modo | 1440x1080 @ 144 Hz |
+
+El número de `-applaunch` es el id de la app en Steam (sale en la URL de su página en la tienda).
+
+Cancelar sale directo si no cambiaste nada; si hay cambios, pregunta antes.
 
 ## Comandos de verificación
 

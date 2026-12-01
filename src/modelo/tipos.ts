@@ -47,6 +47,8 @@ export const CODIGOS = {
   EXE_NO_EXISTE: "EXE_NO_EXISTE",
   FALLO_ABRIR_JUEGO: "FALLO_ABRIR_JUEGO",
   PROCESO_NO_DETECTADO: "PROCESO_NO_DETECTADO",
+  /** Editar o borrar el juego de la sesión activa. */
+  JUEGO_EN_USO: "JUEGO_EN_USO",
   /** Lo pone el front cuando el error no tiene la forma `{codigo, mensaje}`. */
   DESCONOCIDO: "DESCONOCIDO",
 } as const;
@@ -79,6 +81,20 @@ export interface Juego {
   actualizado: string;
 }
 
+/**
+ * Lo que se manda a `guardar_juego`. Sin `id` (o `null` / `""`) = crear.
+ * El backend pone `id`, `creado` y `actualizado`, e ignora `portada`.
+ * Los números tienen que ir como números: con otro tipo, Tauri rechaza.
+ */
+export interface JuegoEntrada {
+  id?: string | null;
+  nombre: string;
+  ruta_exe: string;
+  argumentos: string;
+  proceso_vigilar: string;
+  perfil: Perfil;
+}
+
 // ---------- Payloads de eventos ----------
 
 /** `sesion-iniciada` */
@@ -99,15 +115,10 @@ export interface JuegoCerrado {
   juego_id: string;
 }
 
-/** Motivos conocidos de `modo-restaurado` (pueden llegar otros). */
-export const MOTIVOS = {
-  JUEGO_CERRADO: "juego_cerrado",
-  DETENER: "detener",
-  ARRANQUE: "arranque",
-  ERROR: "error",
-} as const;
-
-/** `modo-restaurado`. `motivo` es `string`: la lista no es cerrada. */
+/**
+ * `modo-restaurado`. `motivo`: `juego_cerrado`, `detener`, `arranque` o
+ * `error`. Es `string` porque la lista no es cerrada.
+ */
 export interface ModoRestaurado {
   motivo: string;
   modo: Modo;

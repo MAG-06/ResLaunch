@@ -2,6 +2,7 @@
 //! nunca un adaptador concreto.
 
 pub mod aplicar_modo;
+pub mod gestionar_juegos;
 pub mod iniciar_juego;
 pub mod recuperar_sesion;
 pub mod terminar_sesion;
@@ -13,6 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use aplicar_modo::AplicarModo;
+pub use gestionar_juegos::GestionarJuegos;
 pub use iniciar_juego::{IniciarJuego, PuertosJuego, TiemposVigilancia};
 pub use recuperar_sesion::RecuperarSesion;
 pub use terminar_sesion::TerminarSesion;

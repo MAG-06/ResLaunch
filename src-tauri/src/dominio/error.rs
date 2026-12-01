@@ -24,6 +24,7 @@ impl ErrorApp {
     pub const EXE_NO_EXISTE: &'static str = "EXE_NO_EXISTE";
     pub const FALLO_ABRIR_JUEGO: &'static str = "FALLO_ABRIR_JUEGO";
     pub const PROCESO_NO_DETECTADO: &'static str = "PROCESO_NO_DETECTADO";
+    pub const JUEGO_EN_USO: &'static str = "JUEGO_EN_USO";
 
     fn nuevo(codigo: &str, mensaje: &str) -> Self {
         Self {
@@ -103,6 +104,26 @@ impl ErrorApp {
         )
     }
 
+    pub fn juego_en_uso() -> Self {
+        Self::nuevo(
+            Self::JUEGO_EN_USO,
+            "Ese juego se está usando ahora. Detenlo antes de editarlo o borrarlo.",
+        )
+    }
+
+    /// `FALLO_GUARDAR` al escribir `games.json`.
+    pub fn fallo_guardar_juegos() -> Self {
+        Self::nuevo(
+            Self::FALLO_GUARDAR,
+            "No se pudo guardar la lista de juegos.",
+        )
+    }
+
+    /// `DATOS_INVALIDOS` de un campo que manda el usuario; `mensaje` dice cuál.
+    pub fn campo_invalido(mensaje: &str) -> Self {
+        Self::nuevo(Self::DATOS_INVALIDOS, mensaje)
+    }
+
     /// `DATOS_INVALIDOS` de `games.json` que no se pudo leer.
     pub fn juegos_danados() -> Self {
         Self::nuevo(Self::DATOS_INVALIDOS, "La lista de juegos está dañada.")
@@ -161,6 +182,12 @@ mod tests {
                 ErrorApp::PROCESO_NO_DETECTADO,
             ),
             (ErrorApp::juegos_danados(), ErrorApp::DATOS_INVALIDOS),
+            (ErrorApp::juego_en_uso(), ErrorApp::JUEGO_EN_USO),
+            (ErrorApp::fallo_guardar_juegos(), ErrorApp::FALLO_GUARDAR),
+            (
+                ErrorApp::campo_invalido("Falta el nombre del juego."),
+                ErrorApp::DATOS_INVALIDOS,
+            ),
             (ErrorApp::juego_invalido("Brawl"), ErrorApp::DATOS_INVALIDOS),
         ];
         for (error, codigo) in casos {
