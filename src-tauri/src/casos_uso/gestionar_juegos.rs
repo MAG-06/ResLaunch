@@ -15,7 +15,29 @@
 //!      `FALLO_GUARDAR`).
 //!
 //! `borrar(id)`, con el turno tomado: `JUEGO_EN_USO`, `JUEGO_NO_EXISTE`,
-//! `DATOS_INVALIDOS` o `FALLO_GUARDAR`.
+//! `DATOS_INVALIDOS` o `FALLO_GUARDAR`. Después de quitarlo de la lista
+//! borra sus portadas (mejor esfuerzo).
+//!
+//! `poner_portada(id, ruta)`:
+//! 1. **sin turno**: lee la imagen y la valida por sus bytes →
+//!    `IMAGEN_INVALIDA` (no existe, no es PNG/JPG/WebP o pasa de 2 MB);
+//! 2. con el turno: lee la sesión (`DATOS_INVALIDOS` si está dañada; **no**
+//!    mira si el juego está en uso), busca el juego (`DATOS_INVALIDOS`,
+//!    `JUEGO_NO_EXISTE`) y revisa que su `id` sirva como nombre de archivo
+//!    (`DATOS_INVALIDOS`). Hasta aquí no se escribió nada;
+//! 3. escribe la imagen en `portadas/<id>.<ext>` (`FALLO_GUARDAR`);
+//! 4. guarda el juego con `portada` = esa ruta y `actualizado` = ahora. Si
+//!    falla, borra la imagen nueva salvo que tenga la misma ruta que la
+//!    anterior (así `games.json` nunca apunta a un archivo que no está) y
+//!    `FALLO_GUARDAR`;
+//! 5. borra las portadas de ese `id` con otra extensión.
+//!
+//! `quitar_portada(id)`, con el turno: sesión y juego como arriba; si tenía
+//! portada, `portada: null` y `actualizado` = ahora (`FALLO_GUARDAR`); si
+//! no tenía, no escribe. Después borra los archivos (mejor esfuerzo).
+//!
+//! Solo se borran archivos `portadas/<id>.<ext>` armados con el `id`, nunca
+//! la ruta que diga `games.json` (que puede estar escrita a mano).
 //!
 //! El turno es el mismo que usa `jugar`: entre revisar la sesión y escribir
 //! no puede arrancar un juego, y `jugar` nunca lee una lista a medio cambiar.
@@ -24,8 +46,11 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::ControlSesion;
-use crate::dominio::{ErrorApp, Juego, JuegoEntrada, iso8601_utc};
-use crate::puertos::{Lanzador, RepoJuegos, RepoSesion};
+use crate::dominio::{
+    ErrorApp, Juego, JuegoEntrada, TipoImagen, id_sirve_para_archivo, iso8601_utc, revisar_imagen,
+    ruta_portada, tipo_de_ruta_propia,
+};
+use crate::puertos::{Lanzador, RepoJuegos, RepoPortadas, RepoSesion};
 
 /// Función que da un texto nuevo cada vez (la fecha actual o un `id`).
 type Generador = Box<dyn Fn() -> String + Send + Sync>;
@@ -34,6 +59,7 @@ pub struct GestionarJuegos {
     juegos: Arc<dyn RepoJuegos + Send + Sync>,
     sesion: Arc<dyn RepoSesion + Send + Sync>,
     lanzador: Arc<dyn Lanzador + Send + Sync>,
+    portadas: Arc<dyn RepoPortadas + Send + Sync>,
     control: Arc<ControlSesion>,
     /// Fecha y hora actual en ISO 8601 (UTC).
     ahora: Generador,
@@ -47,12 +73,14 @@ impl GestionarJuegos {
         juegos: Arc<dyn RepoJuegos + Send + Sync>,
         sesion: Arc<dyn RepoSesion + Send + Sync>,
         lanzador: Arc<dyn Lanzador + Send + Sync>,
+        portadas: Arc<dyn RepoPortadas + Send + Sync>,
         control: Arc<ControlSesion>,
     ) -> Self {
         Self {
             juegos,
             sesion,
             lanzador,
+            portadas,
             control,
             ahora: Box::new(|| iso8601_utc(SystemTime::now())),
             nuevo_id: Box::new(|| uuid::Uuid::new_v4().to_string()),
@@ -98,8 +126,91 @@ impl GestionarJuegos {
     pub fn borrar(&self, id: &str) -> Result<(), ErrorApp> {
         self.control.con_turno(|_| {
             self.exigir_libre(Some(id))?;
-            self.juegos.borrar(id)
+            self.juegos.borrar(id)?;
+            self.borrar_portadas(id, None);
+            Ok(())
         })
+    }
+
+    /// Pone (o cambia) la portada y devuelve el juego guardado. Se puede
+    /// aunque el juego esté en uso.
+    ///
+    /// Errores: `IMAGEN_INVALIDA`, `JUEGO_NO_EXISTE`, `DATOS_INVALIDOS`,
+    /// `FALLO_GUARDAR`.
+    pub fn poner_portada(&self, id: &str, ruta: &str) -> Result<Juego, ErrorApp> {
+        let bytes = self.portadas.leer_origen(ruta)?;
+        let tipo = revisar_imagen(&bytes).map_err(|motivo| {
+            registrar!("[portadas] la imagen elegida no sirve: {motivo}");
+            ErrorApp::imagen_invalida()
+        })?;
+        self.control.con_turno(|_| {
+            let anterior = self.juego_para_portada(id)?;
+            if !id_sirve_para_archivo(&anterior.id) {
+                registrar!(
+                    "[portadas] el id «{}» no sirve como nombre de archivo",
+                    anterior.id
+                );
+                return Err(ErrorApp::juego_invalido(&anterior.nombre));
+            }
+            self.portadas.guardar(&anterior.id, tipo, &bytes)?;
+
+            let tipo_anterior = tipo_de_ruta_propia(&anterior.id, anterior.portada.as_deref());
+            let juego = Juego {
+                portada: Some(ruta_portada(&anterior.id, tipo)),
+                actualizado: (self.ahora)(),
+                ..anterior
+            };
+            if let Err(error) = self.juegos.guardar(&juego) {
+                // Queda solo la que `games.json` sigue nombrando (si es de
+                // las nuestras); la nueva, si tiene otra ruta, se borra.
+                self.portadas.borrar(&juego.id, tipo_anterior);
+                return Err(error);
+            }
+            self.portadas.borrar(&juego.id, Some(tipo));
+            Ok(juego)
+        })
+    }
+
+    /// Quita la portada y devuelve el juego. Sin portada no es error (y no
+    /// escribe `games.json`).
+    ///
+    /// Errores: `JUEGO_NO_EXISTE`, `DATOS_INVALIDOS`, `FALLO_GUARDAR`.
+    pub fn quitar_portada(&self, id: &str) -> Result<Juego, ErrorApp> {
+        self.control.con_turno(|_| {
+            let anterior = self.juego_para_portada(id)?;
+            let juego = if anterior.portada.is_some() {
+                let juego = Juego {
+                    portada: None,
+                    actualizado: (self.ahora)(),
+                    ..anterior
+                };
+                self.juegos.guardar(&juego)?;
+                juego
+            } else {
+                anterior
+            };
+            self.borrar_portadas(&juego.id, None);
+            Ok(juego)
+        })
+    }
+
+    /// Lee la sesión (dañada → `DATOS_INVALIDOS`, sin mirar si está en uso)
+    /// y busca el juego. Va con el turno tomado.
+    fn juego_para_portada(&self, id: &str) -> Result<Juego, ErrorApp> {
+        self.sesion.leer()?;
+        self.juegos
+            .buscar(id)?
+            .ok_or_else(ErrorApp::juego_no_existe)
+    }
+
+    /// Borra los archivos de portada del `id` (mejor esfuerzo). Con un `id`
+    /// que no sirve como nombre de archivo no se borra nada.
+    fn borrar_portadas(&self, id: &str, conservar: Option<TipoImagen>) {
+        if id_sirve_para_archivo(id) {
+            self.portadas.borrar(id, conservar);
+        } else {
+            registrar!("[portadas] el id «{id}» no sirve como nombre de archivo: no se borra nada");
+        }
     }
 
     /// Lee la sesión (así un `sesion.json` dañado frena cualquier cambio) y,
@@ -154,8 +265,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::adaptadores::simulado::{LanzadorSimulado, RepoJuegosMemoria, RepoSesionMemoria};
-    use crate::dominio::{Modo, Sesion};
+    use crate::adaptadores::simulado::{
+        LanzadorSimulado, RepoJuegosMemoria, RepoPortadasMemoria, RepoSesionMemoria,
+    };
+    use crate::dominio::{MAX_PORTADA, Modo, Sesion, imagen_de_prueba};
 
     const RUTA_NUEVO: &str = r"C:\Juegos\Nuevo\nuevo.exe";
     const DEMO: &str = RepoJuegosMemoria::ID_DEMO;
@@ -164,29 +277,59 @@ mod tests {
         gestionar: GestionarJuegos,
         juegos: Arc<RepoJuegosMemoria>,
         sesion: Arc<RepoSesionMemoria>,
+        portadas: Arc<RepoPortadasMemoria>,
         control: Arc<ControlSesion>,
     }
 
     /// Reloj que avanza un segundo en cada llamada e `id` `id-1`, `id-2`…
     fn prueba() -> Prueba {
         let (juegos, sesion, lanzador, control) = puertos();
+        let portadas = Arc::new(origenes());
         let segundos = AtomicUsize::new(0);
         let ids = AtomicUsize::new(0);
-        let gestionar =
-            GestionarJuegos::new(juegos.clone(), sesion.clone(), lanzador, control.clone())
-                .con_generadores(
-                    move || {
-                        let s = segundos.fetch_add(1, Ordering::Relaxed);
-                        format!("2026-11-30T10:00:{s:02}Z")
-                    },
-                    move || format!("id-{}", ids.fetch_add(1, Ordering::Relaxed) + 1),
-                );
+        let gestionar = GestionarJuegos::new(
+            juegos.clone(),
+            sesion.clone(),
+            lanzador,
+            portadas.clone(),
+            control.clone(),
+        )
+        .con_generadores(
+            move || {
+                let s = segundos.fetch_add(1, Ordering::Relaxed);
+                format!("2026-11-30T10:00:{s:02}Z")
+            },
+            move || format!("id-{}", ids.fetch_add(1, Ordering::Relaxed) + 1),
+        );
         Prueba {
             gestionar,
             juegos,
             sesion,
+            portadas,
             control,
         }
+    }
+
+    // "Archivos" que el usuario puede elegir como portada.
+    const PNG: &str = r"C:\Imagenes\tapa.png";
+    const JPG: &str = r"C:\Imagenes\tapa.jpg";
+    const WEBP: &str = r"C:\Imagenes\tapa.webp";
+    const MENTIRA: &str = r"C:\Imagenes\texto.png";
+    const VACIA: &str = r"C:\Imagenes\vacia.png";
+    const JUSTA: &str = r"C:\Imagenes\justa.png";
+    const GRANDE: &str = r"C:\Imagenes\grande.png";
+    const FALTA: &str = r"C:\Imagenes\no-esta.png";
+
+    fn origenes() -> RepoPortadasMemoria {
+        let repo = RepoPortadasMemoria::new();
+        repo.poner_origen(PNG, &imagen_de_prueba(TipoImagen::Png, 64));
+        repo.poner_origen(JPG, &imagen_de_prueba(TipoImagen::Jpg, 64));
+        repo.poner_origen(WEBP, &imagen_de_prueba(TipoImagen::Webp, 64));
+        repo.poner_origen(MENTIRA, b"esto es texto, no una imagen");
+        repo.poner_origen(VACIA, b"");
+        repo.poner_origen(JUSTA, &imagen_de_prueba(TipoImagen::Png, MAX_PORTADA));
+        repo.poner_origen(GRANDE, &imagen_de_prueba(TipoImagen::Png, MAX_PORTADA + 1));
+        repo
     }
 
     fn puertos() -> (
@@ -292,7 +435,13 @@ mod tests {
     #[test]
     fn dos_crear_seguidos_dan_ids_distintos_con_uuid_real() {
         let (juegos, sesion, lanzador, control) = puertos();
-        let gestionar = GestionarJuegos::new(juegos.clone(), sesion, lanzador, control);
+        let gestionar = GestionarJuegos::new(
+            juegos.clone(),
+            sesion,
+            lanzador,
+            Arc::new(RepoPortadasMemoria::new()),
+            control,
+        );
 
         let a = gestionar.guardar(&entrada()).unwrap();
         let b = gestionar.guardar(&entrada()).unwrap();
@@ -537,5 +686,310 @@ mod tests {
         assert_eq!(creado.unwrap(), "id-1");
         borrado.unwrap();
         assert_eq!(p.juegos.escrituras(), 2);
+    }
+
+    // ---------- Portadas ----------
+
+    const SIN_EXE: &str = RepoJuegosMemoria::ID_SIN_EXE;
+    const ANTES: &str = "2026-11-28T14:05:00Z";
+
+    fn portada_guardada(p: &Prueba, id: &str) -> Option<String> {
+        p.juegos.buscar(id).unwrap().unwrap().portada
+    }
+
+    #[test]
+    fn pone_portadas_png_jpg_y_webp_validas() {
+        for (ruta, tipo) in [
+            (PNG, TipoImagen::Png),
+            (JPG, TipoImagen::Jpg),
+            (WEBP, TipoImagen::Webp),
+        ] {
+            let p = prueba();
+
+            let juego = p.gestionar.poner_portada(SIN_EXE, ruta).unwrap();
+
+            let esperada = format!("portadas/{SIN_EXE}.{}", tipo.extension());
+            assert_eq!(juego.portada.as_deref(), Some(esperada.as_str()));
+            assert_eq!(juego.actualizado, "2026-11-30T10:00:00Z");
+            assert_eq!(juego.creado, ANTES);
+            assert_eq!(p.juegos.buscar(SIN_EXE).unwrap(), Some(juego));
+            assert_eq!(p.portadas.guardadas(), std::slice::from_ref(&esperada));
+            assert_eq!(
+                p.portadas.guardada(&esperada),
+                Some(imagen_de_prueba(tipo, 64))
+            );
+            assert_eq!(p.juegos.escrituras(), 1);
+        }
+    }
+
+    #[test]
+    fn exactamente_2_mb_sirve() {
+        let p = prueba();
+        let juego = p.gestionar.poner_portada(SIN_EXE, JUSTA).unwrap();
+        assert_eq!(juego.portada.as_deref(), Some("portadas/juego-sin-exe.png"));
+        assert_eq!(
+            p.portadas
+                .guardada("portadas/juego-sin-exe.png")
+                .unwrap()
+                .len(),
+            MAX_PORTADA
+        );
+    }
+
+    #[test]
+    fn imagen_que_miente_vacia_grande_o_que_no_existe_da_imagen_invalida_sin_escribir() {
+        let p = prueba();
+        for ruta in [MENTIRA, VACIA, GRANDE, FALTA, ""] {
+            let error = p.gestionar.poner_portada(SIN_EXE, ruta).unwrap_err();
+            assert!(error.es(ErrorApp::IMAGEN_INVALIDA), "{ruta}: {error}");
+            assert!(!error.mensaje.contains('\\'), "sin rutas: {error}");
+        }
+        // La imagen se revisa antes que el juego.
+        assert!(
+            p.gestionar
+                .poner_portada("no-esta", MENTIRA)
+                .unwrap_err()
+                .es(ErrorApp::IMAGEN_INVALIDA)
+        );
+        assert_eq!(p.juegos.escrituras(), 0);
+        assert!(p.portadas.guardadas().is_empty());
+    }
+
+    #[test]
+    fn juego_que_no_existe_da_juego_no_existe_sin_escribir() {
+        let p = prueba();
+        for error in [
+            p.gestionar.poner_portada("no-esta", PNG).unwrap_err(),
+            p.gestionar.quitar_portada("no-esta").unwrap_err(),
+        ] {
+            assert!(error.es(ErrorApp::JUEGO_NO_EXISTE), "{error}");
+        }
+        assert_eq!(p.juegos.escrituras(), 0);
+        assert!(p.portadas.guardadas().is_empty());
+    }
+
+    #[test]
+    fn cambiar_de_png_a_jpg_borra_la_anterior() {
+        let p = prueba();
+        p.gestionar.poner_portada(SIN_EXE, PNG).unwrap();
+
+        let juego = p.gestionar.poner_portada(SIN_EXE, JPG).unwrap();
+
+        assert_eq!(juego.portada.as_deref(), Some("portadas/juego-sin-exe.jpg"));
+        assert_eq!(juego.actualizado, "2026-11-30T10:00:01Z");
+        assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.jpg"]);
+    }
+
+    #[test]
+    fn cambiar_de_png_a_png_reemplaza_el_archivo() {
+        let p = prueba();
+        p.gestionar.poner_portada(SIN_EXE, PNG).unwrap();
+        p.gestionar.poner_portada(SIN_EXE, JUSTA).unwrap();
+        assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.png"]);
+        assert_eq!(
+            p.portadas
+                .guardada("portadas/juego-sin-exe.png")
+                .unwrap()
+                .len(),
+            MAX_PORTADA
+        );
+    }
+
+    #[test]
+    fn quitar_con_portada_deja_null_actualiza_y_borra_el_archivo() {
+        let p = prueba();
+        p.gestionar.poner_portada(SIN_EXE, WEBP).unwrap();
+
+        let juego = p.gestionar.quitar_portada(SIN_EXE).unwrap();
+
+        assert_eq!(juego.portada, None);
+        assert_eq!(juego.actualizado, "2026-11-30T10:00:01Z");
+        assert_eq!(p.juegos.buscar(SIN_EXE).unwrap(), Some(juego));
+        assert!(p.portadas.guardadas().is_empty());
+        assert_eq!(p.juegos.escrituras(), 2);
+    }
+
+    #[test]
+    fn quitar_sin_portada_no_escribe_y_borra_las_sueltas() {
+        let p = prueba();
+        p.portadas
+            .poner_guardada("portadas/juego-sin-exe.jpg", b"suelta");
+
+        let juego = p.gestionar.quitar_portada(SIN_EXE).unwrap();
+
+        assert_eq!(juego.portada, None);
+        assert_eq!(juego.actualizado, ANTES, "no cambia");
+        assert_eq!(p.juegos.escrituras(), 0);
+        assert!(p.portadas.guardadas().is_empty());
+    }
+
+    #[test]
+    fn una_portada_escrita_a_mano_se_reemplaza_pero_su_archivo_no_se_borra() {
+        let p = prueba();
+        // El juego demo trae `portada: "portada.png"`, escrita a mano.
+        p.portadas.poner_guardada("portada.png", b"del usuario");
+
+        let juego = p.gestionar.poner_portada(DEMO, PNG).unwrap();
+        assert_eq!(juego.portada.as_deref(), Some("portadas/juego-demo.png"));
+        p.gestionar.quitar_portada(DEMO).unwrap();
+
+        assert_eq!(p.portadas.guardadas(), ["portada.png"]);
+    }
+
+    #[test]
+    fn games_json_o_sesion_json_danados_dan_datos_invalidos_sin_escribir() {
+        type Danar = fn(&Prueba);
+        let casos: [Danar; 3] = [
+            |p| p.juegos.forzar_danado(true),
+            |p| p.sesion.forzar_danado(true),
+            |p| p.sesion.forzar_datos_invalidos(true),
+        ];
+        for danar in casos {
+            let p = prueba();
+            p.portadas
+                .poner_guardada("portadas/juego-sin-exe.jpg", b"suelta");
+            danar(&p);
+            for error in [
+                p.gestionar.poner_portada(SIN_EXE, PNG).unwrap_err(),
+                p.gestionar.quitar_portada(SIN_EXE).unwrap_err(),
+            ] {
+                assert!(error.es(ErrorApp::DATOS_INVALIDOS), "{error}");
+            }
+            assert_eq!(p.juegos.escrituras(), 0);
+            assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.jpg"]);
+        }
+    }
+
+    #[test]
+    fn el_juego_en_uso_si_puede_cambiar_de_portada() {
+        let p = prueba();
+        let sesion = sesion_de(Some(DEMO));
+        p.sesion.guardar(&sesion).unwrap();
+
+        p.gestionar.poner_portada(DEMO, JPG).unwrap();
+        assert_eq!(
+            portada_guardada(&p, DEMO).as_deref(),
+            Some("portadas/juego-demo.jpg")
+        );
+        p.gestionar.quitar_portada(DEMO).unwrap();
+        assert_eq!(portada_guardada(&p, DEMO), None);
+
+        assert_eq!(
+            p.sesion.leer().unwrap(),
+            Some(sesion),
+            "la sesión no cambia"
+        );
+    }
+
+    #[test]
+    fn borrar_el_juego_borra_su_portada() {
+        let p = prueba();
+        p.gestionar.poner_portada(SIN_EXE, PNG).unwrap();
+        p.gestionar.poner_portada(DEMO, JPG).unwrap();
+        p.portadas
+            .poner_guardada("portadas/juego-sin-exe.webp", b"suelta");
+
+        p.gestionar.borrar(SIN_EXE).unwrap();
+
+        assert_eq!(p.portadas.guardadas(), ["portadas/juego-demo.jpg"]);
+    }
+
+    #[test]
+    fn un_id_que_no_sirve_como_archivo_no_escribe_ni_borra() {
+        let p = prueba();
+        let raro = RepoJuegosMemoria::juego("a.b", "Raro", RUTA_NUEVO);
+        p.juegos.guardar(&raro).unwrap();
+        p.portadas.poner_guardada("portadas/a.b.png", b"no tocar");
+        let escrituras = p.juegos.escrituras();
+
+        let error = p.gestionar.poner_portada("a.b", PNG).unwrap_err();
+        assert!(error.es(ErrorApp::DATOS_INVALIDOS), "{error}");
+        assert!(error.mensaje.contains("«Raro»"), "{error}");
+        assert_eq!(p.juegos.escrituras(), escrituras);
+
+        p.gestionar.quitar_portada("a.b").unwrap();
+        p.gestionar.borrar("a.b").unwrap();
+        assert_eq!(p.juegos.buscar("a.b").unwrap(), None);
+        assert_eq!(p.portadas.guardadas(), ["portadas/a.b.png"]);
+    }
+
+    #[test]
+    fn si_falla_games_json_la_imagen_nueva_no_queda_huerfana() {
+        // Primera portada: no queda nada.
+        let p = prueba();
+        p.juegos.forzar_fallo_guardar(true);
+        let error = p.gestionar.poner_portada(SIN_EXE, PNG).unwrap_err();
+        assert!(error.es(ErrorApp::FALLO_GUARDAR));
+        assert!(p.portadas.guardadas().is_empty());
+        assert_eq!(portada_guardada(&p, SIN_EXE), None);
+
+        // De PNG a JPG: queda la PNG, que es la que nombra `games.json`.
+        let p = prueba();
+        p.gestionar.poner_portada(SIN_EXE, PNG).unwrap();
+        p.juegos.forzar_fallo_guardar(true);
+        assert!(
+            p.gestionar
+                .poner_portada(SIN_EXE, JPG)
+                .unwrap_err()
+                .es(ErrorApp::FALLO_GUARDAR)
+        );
+        assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.png"]);
+        assert_eq!(
+            portada_guardada(&p, SIN_EXE).as_deref(),
+            Some("portadas/juego-sin-exe.png")
+        );
+
+        // De PNG a PNG: el archivo ya se reemplazó y `games.json` lo sigue
+        // nombrando (no hay ruta sin archivo).
+        assert!(
+            p.gestionar
+                .poner_portada(SIN_EXE, JUSTA)
+                .unwrap_err()
+                .es(ErrorApp::FALLO_GUARDAR)
+        );
+        assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.png"]);
+
+        // Quitar: no se borra el archivo si no se pudo escribir `games.json`.
+        assert!(
+            p.gestionar
+                .quitar_portada(SIN_EXE)
+                .unwrap_err()
+                .es(ErrorApp::FALLO_GUARDAR)
+        );
+        assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.png"]);
+    }
+
+    #[test]
+    fn si_falla_escribir_la_imagen_no_cambia_games_json() {
+        let p = prueba();
+        p.portadas.forzar_fallo_guardar(true);
+        let error = p.gestionar.poner_portada(SIN_EXE, PNG).unwrap_err();
+        assert!(error.es(ErrorApp::FALLO_GUARDAR));
+        assert_eq!(p.juegos.escrituras(), 0);
+        assert_eq!(portada_guardada(&p, SIN_EXE), None);
+    }
+
+    #[test]
+    fn poner_portada_espera_el_turno() {
+        let p = Arc::new(prueba());
+        let (listo_tx, listo) = mpsc::channel();
+
+        let hilo = p.control.con_turno(|_| {
+            let otro = p.clone();
+            let hilo = thread::spawn(move || {
+                let juego = otro.gestionar.poner_portada(SIN_EXE, PNG);
+                listo_tx.send(()).unwrap();
+                juego
+            });
+            assert!(
+                listo.recv_timeout(Duration::from_millis(100)).is_err(),
+                "con el turno tomado no escribe"
+            );
+            assert!(p.portadas.guardadas().is_empty());
+            hilo
+        });
+
+        hilo.join().unwrap().unwrap();
+        assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.png"]);
     }
 }

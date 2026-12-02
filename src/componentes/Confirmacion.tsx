@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 
+import "./Confirmacion.css";
+
 interface Props {
   abierta: boolean;
   titulo: string;
@@ -47,7 +49,7 @@ export function Confirmacion({
         <h2 id="confirmacion-titulo">{titulo}</h2>
         <p id="confirmacion-mensaje">{mensaje}</p>
         <div className="acciones">
-          <button type="button" className="peligro" onClick={onConfirmar}>
+          <button type="button" className="boton-peligro" onClick={onConfirmar}>
             {textoConfirmar}
           </button>
           <button type="button" ref={cancelar} onClick={onCancelar}>

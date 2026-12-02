@@ -1,11 +1,14 @@
-// Crear y editar un juego. Solo usa hooks; nada de invoke ni listen.
+// Crear y editar un juego, con su portada. Solo usa hooks; nada de invoke ni listen.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { Confirmacion } from "../componentes/Confirmacion";
+import { MensajeError } from "../componentes/MensajeError";
+import { Portada } from "../componentes/Portada";
 import { SelectorModo } from "../componentes/SelectorModo";
-import { useElegirExe, type Resultado } from "../hooks/useJuegos";
+import { useElegirExe, useElegirImagen, type Resultado } from "../hooks/useJuegos";
 import { useModos } from "../hooks/useModos";
+import { usePortadas } from "../hooks/usePortadas";
 import { useSesion } from "../hooks/useSesion";
 import {
   aEntrada,
@@ -27,20 +30,42 @@ import {
 } from "../modelo/modos";
 import { CODIGOS, type ErrorApp, type Juego, type JuegoEntrada } from "../modelo/tipos";
 
+import "./EditorJuego.css";
+
 const AVISO_SIN_1440 =
   "No aparece 1440x1080: créala como resolución personalizada en el panel de tu tarjeta gráfica (AMD Software, Panel de control de NVIDIA…)";
+
+const NOTA_PORTADA = "PNG, JPG o WebP · máx. 2 MB";
+
+/** Lo que el editor necesita de la lista de juegos. */
+export interface AccionesJuego {
+  guardar: (juego: JuegoEntrada) => Promise<Resultado<Juego>>;
+  ponerPortada: (id: string, ruta: string) => Promise<Resultado<Juego>>;
+  quitarPortada: (id: string) => Promise<Resultado<Juego>>;
+}
 
 interface Props {
   /** `null` = crear uno nuevo. */
   juego: Juego | null;
-  guardar: (juego: JuegoEntrada) => Promise<Resultado<Juego>>;
+  /** Error de portada para mostrar al abrir (el juego se guardó pero la portada no). */
+  errorPortadaInicial?: ErrorApp | null;
+  acciones: AccionesJuego;
   /** Volver a la lista (ya recargada si se guardó). */
   onSalir: () => void;
+  /** El juego nuevo se guardó pero su portada no: se sigue editando ese juego. */
+  onGuardadoSinPortada: (juego: Juego, error: ErrorApp) => void;
 }
 
-export function EditorJuego({ juego, guardar, onSalir }: Props) {
+export function EditorJuego({
+  juego,
+  errorPortadaInicial = null,
+  acciones,
+  onSalir,
+  onGuardadoSinPortada,
+}: Props) {
   const sesion = useSesion();
   const exe = useElegirExe();
+  const imagen = useElegirImagen();
 
   const [inicial] = useState<Borrador>(() => (juego ? borradorDe(juego) : borradorVacio()));
   const [b, setB] = useState<Borrador>(inicial);
@@ -63,6 +88,21 @@ export function EditorJuego({ juego, guardar, onSalir }: Props) {
       montado.current = false;
     };
   }, []);
+
+  // ---------- Portada ----------
+  // El juego tal como está guardado (cambia al poner o quitar la portada).
+  const [guardado, setGuardado] = useState<Juego | null>(juego);
+  // Juego nuevo: la imagen elegida se pone al guardar.
+  const [pendiente, setPendiente] = useState<string | null>(null);
+  const [errorPortada, setErrorPortada] = useState<ErrorApp | null>(errorPortadaInicial);
+  const [cambiandoPortada, setCambiandoPortada] = useState(false);
+  const cambiandoPortadaRef = useRef(false);
+
+  const listaPortada = useMemo(() => (guardado ? [guardado] : []), [guardado]);
+  const portadas = usePortadas(listaPortada);
+  const urlPortada = guardado ? portadas.get(guardado.id) : null;
+  const leyendoPortada = guardado !== null && guardado.portada !== null && urlPortada === undefined;
+  const tienePortada = guardado ? guardado.portada !== null : pendiente !== null;
 
   // ---------- Monitor ----------
   const conectado = monitor !== null;
@@ -111,6 +151,10 @@ export function EditorJuego({ juego, guardar, onSalir }: Props) {
   const puedeProbar =
     !ocupado && !sesionActiva && !sesionIlegible && !guardando && conectado && !cargando && seleccionado !== null && !esElActual;
 
+  const bloqueado = guardando || cambiandoPortada;
+  // Un solo diálogo de Windows a la vez.
+  const dialogoAbierto = exe.buscando || imagen.buscando;
+
   async function alBuscar() {
     const r = await exe.buscar();
     if (!montado.current) return;
@@ -124,151 +168,264 @@ export function EditorJuego({ juego, guardar, onSalir }: Props) {
     }
   }
 
+  async function alCambiarPortada() {
+    if (cambiandoPortadaRef.current) return;
+    const r = await imagen.buscar();
+    if (!montado.current) return;
+    if (!r.ok) {
+      setErrorPortada(r.error);
+      return;
+    }
+    const ruta = r.valor;
+    if (ruta === null) return;
+    setErrorPortada(null);
+
+    // Juego nuevo: se pone después de guardar.
+    if (!guardado) {
+      setPendiente(ruta);
+      return;
+    }
+
+    // Juego existente: se guarda al momento.
+    cambiandoPortadaRef.current = true;
+    setCambiandoPortada(true);
+    const rp = await acciones.ponerPortada(guardado.id, ruta);
+    cambiandoPortadaRef.current = false;
+    if (!montado.current) return;
+    setCambiandoPortada(false);
+    if (rp.ok) setGuardado(rp.valor);
+    else setErrorPortada(rp.error);
+  }
+
+  async function alQuitarPortada() {
+    if (cambiandoPortadaRef.current) return;
+    setErrorPortada(null);
+    if (!guardado) {
+      setPendiente(null);
+      return;
+    }
+    cambiandoPortadaRef.current = true;
+    setCambiandoPortada(true);
+    const rp = await acciones.quitarPortada(guardado.id);
+    cambiandoPortadaRef.current = false;
+    if (!montado.current) return;
+    setCambiandoPortada(false);
+    if (rp.ok) setGuardado(rp.valor);
+    else setErrorPortada(rp.error);
+  }
+
   async function alGuardar(e: FormEvent) {
     e.preventDefault();
-    if (guardandoRef.current) return;
+    if (guardandoRef.current || cambiandoPortadaRef.current) return;
     setIntento(true);
     if (hayErrores(errores) || seleccionado === null) return;
     guardandoRef.current = true;
     setGuardando(true);
     setErrorArriba(null);
     setErrorExe(null);
-    const r = await guardar(aEntrada(b, seleccionado, juego?.id ?? null));
-    guardandoRef.current = false;
-    if (!montado.current) return;
-    setGuardando(false);
-    if (r.ok) {
-      onSalir();
-    } else if (r.error.codigo === CODIGOS.EXE_NO_EXISTE) {
-      setErrorExe(r.error);
-    } else {
-      setErrorArriba(r.error);
+
+    const r = await acciones.guardar(aEntrada(b, seleccionado, guardado?.id ?? null));
+    if (!r.ok) {
+      guardandoRef.current = false;
+      if (!montado.current) return;
+      setGuardando(false);
+      if (r.error.codigo === CODIGOS.EXE_NO_EXISTE) setErrorExe(r.error);
+      else setErrorArriba(r.error);
+      return;
     }
+
+    // Juego nuevo con imagen elegida: ahora que tiene id, se le pone la portada.
+    if (!guardado && pendiente !== null) {
+      const rp = await acciones.ponerPortada(r.valor.id, pendiente);
+      guardandoRef.current = false;
+      if (!montado.current) return;
+      if (!rp.ok) {
+        // El juego ya quedó guardado: se sigue editando ese juego, con el error.
+        onGuardadoSinPortada(r.valor, rp.error);
+        return;
+      }
+    }
+    guardandoRef.current = false;
+    if (montado.current) onSalir();
   }
 
   function alCancelar() {
-    if (mismoBorrador(inicial, b)) onSalir();
+    // La portada de un juego existente ya se guardó: no cuenta como cambio.
+    if (mismoBorrador(inicial, b) && pendiente === null) onSalir();
     else setConfirmarSalida(true);
   }
 
-  const bloqueado = guardando;
+  const titulo = juego ? `// EDITAR «${juego.nombre}»` : "// AGREGAR JUEGO";
 
   return (
     <section className="tarjeta">
-      <h2>{juego ? `Editar «${juego.nombre}»` : "Agregar juego"}</h2>
+      <h2>{titulo}</h2>
 
       {errorArriba && (
-        <p className="error" role="alert" data-codigo={errorArriba.codigo}>
-          {errorArriba.mensaje}
-        </p>
+        <MensajeError codigo={errorArriba.codigo} mensaje={errorArriba.mensaje} alerta />
       )}
 
       <form className="formulario" onSubmit={(e) => void alGuardar(e)} noValidate>
-        <label className="campo-form">
-          <span>Nombre</span>
-          <input
-            type="text"
-            value={b.nombre}
-            disabled={bloqueado}
-            onChange={(e) => cambiar({ nombre: e.currentTarget.value })}
-            aria-invalid={intento && errores.nombre !== undefined}
-          />
-          {intento && errores.nombre && <span className="error">{errores.nombre}</span>}
-        </label>
-
-        <div className="campo-form">
-          <label htmlFor="editor-programa">Programa</label>
-          <div className="fila-campo">
-            <input
-              id="editor-programa"
-              type="text"
-              value={b.ruta_exe}
-              disabled={bloqueado}
-              onChange={(e) => {
-                cambiar({ ruta_exe: e.currentTarget.value });
-                setErrorExe(null);
-              }}
-              aria-invalid={(intento && errores.ruta_exe !== undefined) || errorExe !== null}
+        <div className="editor-arriba">
+          <div className="editor-portada">
+            <Portada
+              url={urlPortada}
+              nombre={b.nombre || (guardado?.nombre ?? "")}
+              tamano="grande"
+              alt={b.nombre ? `Portada de ${b.nombre}` : "Portada"}
             />
-            <button type="button" onClick={() => void alBuscar()} disabled={bloqueado || exe.buscando}>
-              {exe.buscando ? "Buscando…" : "Buscar…"}
-            </button>
-          </div>
-          <span className="ayuda">
-            Puede ser el juego o un launcher (p. ej. <code>steam.exe</code>)
-          </span>
-          {intento && errores.ruta_exe && <span className="error">{errores.ruta_exe}</span>}
-          {errorExe && (
-            <span className="error" role="alert" data-codigo={errorExe.codigo}>
-              {errorExe.mensaje}
+            {leyendoPortada && <span className="ayuda">cargando…</span>}
+            {pendiente !== null && (
+              <span className="ayuda portada-pendiente">
+                {nombreExe(pendiente)} · se pone al guardar
+              </span>
+            )}
+            <div className="fila-botones">
+              <button
+                type="button"
+                onClick={() => void alCambiarPortada()}
+                disabled={bloqueado || dialogoAbierto}
+              >
+                {imagen.buscando ? "ELIGIENDO…" : cambiandoPortada ? "GUARDANDO…" : "CAMBIAR"}
+              </button>
+              <button
+                type="button"
+                className="boton-peligro"
+                onClick={() => void alQuitarPortada()}
+                disabled={bloqueado || dialogoAbierto || !tienePortada}
+              >
+                QUITAR
+              </button>
+            </div>
+            <span className="ayuda">
+              {guardado ? `${NOTA_PORTADA} · se guarda al momento` : NOTA_PORTADA}
             </span>
-          )}
+            {errorPortada && (
+              <MensajeError
+                codigo={errorPortada.codigo}
+                mensaje={errorPortada.mensaje}
+                enLinea
+                alerta
+              />
+            )}
+          </div>
+
+          <div className="editor-campos">
+            <label className="campo-form">
+              <span>Nombre</span>
+              <input
+                type="text"
+                value={b.nombre}
+                disabled={bloqueado}
+                onChange={(e) => cambiar({ nombre: e.currentTarget.value })}
+                aria-invalid={intento && errores.nombre !== undefined}
+              />
+              {intento && errores.nombre && (
+                <MensajeError codigo={null} mensaje={errores.nombre} enLinea />
+              )}
+            </label>
+
+            <div className="campo-form">
+              <label htmlFor="editor-programa">Programa</label>
+              <div className="fila-campo">
+                <input
+                  id="editor-programa"
+                  type="text"
+                  value={b.ruta_exe}
+                  disabled={bloqueado}
+                  onChange={(e) => {
+                    cambiar({ ruta_exe: e.currentTarget.value });
+                    setErrorExe(null);
+                  }}
+                  aria-invalid={(intento && errores.ruta_exe !== undefined) || errorExe !== null}
+                />
+                <button
+                  type="button"
+                  onClick={() => void alBuscar()}
+                  disabled={bloqueado || dialogoAbierto}
+                >
+                  {exe.buscando ? "BUSCANDO…" : "BUSCAR…"}
+                </button>
+              </div>
+              <span className="ayuda">
+                Puede ser el juego o un launcher (p. ej. <code>steam.exe</code>)
+              </span>
+              {intento && errores.ruta_exe && (
+                <MensajeError codigo={null} mensaje={errores.ruta_exe} enLinea />
+              )}
+              {errorExe && (
+                <MensajeError codigo={errorExe.codigo} mensaje={errorExe.mensaje} enLinea alerta />
+              )}
+            </div>
+
+            <label className="campo-form">
+              <span>Argumentos (opcional)</span>
+              <input
+                type="text"
+                value={b.argumentos}
+                disabled={bloqueado}
+                onChange={(e) => cambiar({ argumentos: e.currentTarget.value })}
+              />
+              <span className="ayuda">
+                Ejemplo para Steam: <code>-applaunch 291550</code>
+              </span>
+            </label>
+
+            <label className="campo-form">
+              <span>Proceso a vigilar (opcional)</span>
+              <input
+                type="text"
+                value={b.proceso_vigilar}
+                placeholder={nombreExe(b.ruta_exe) || "Juego.exe"}
+                disabled={bloqueado}
+                onChange={(e) => cambiar({ proceso_vigilar: e.currentTarget.value })}
+              />
+              <span className="ayuda">
+                Si abres el juego con un launcher, pon aquí el <code>.exe</code> real del juego
+              </span>
+            </label>
+          </div>
         </div>
 
-        <label className="campo-form">
-          <span>Argumentos (opcional)</span>
-          <input
-            type="text"
-            value={b.argumentos}
-            disabled={bloqueado}
-            onChange={(e) => cambiar({ argumentos: e.currentTarget.value })}
-          />
-          <span className="ayuda">
-            Ejemplo para Steam: <code>-applaunch 291550</code>
-          </span>
-        </label>
+        <div className="editor-abajo">
+          <label className="campo-form">
+            <span>Monitor</span>
+            <select
+              value={b.monitor_id}
+              disabled={bloqueado}
+              onChange={(e) => cambiar({ monitor_id: e.currentTarget.value, modo: null })}
+            >
+              <option value={MONITOR_PRINCIPAL}>Principal</option>
+              {otrosMonitores.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.nombre}
+                </option>
+              ))}
+              {opcionExtra !== null && <option value={b.monitor_id}>{opcionExtra}</option>}
+            </select>
+            {monitor && (
+              <span className="ayuda">Modo actual: {formatearModo(monitor.modo_actual)}</span>
+            )}
+            {noConectado && (
+              <span className="aviso">Ese monitor no está conectado. Se conserva el perfil guardado.</span>
+            )}
+          </label>
 
-        <label className="campo-form">
-          <span>Proceso a vigilar (opcional)</span>
-          <input
-            type="text"
-            value={b.proceso_vigilar}
-            placeholder={nombreExe(b.ruta_exe) || "Juego.exe"}
-            disabled={bloqueado}
-            onChange={(e) => cambiar({ proceso_vigilar: e.currentTarget.value })}
-          />
-          <span className="ayuda">
-            Si abres el juego con un launcher, pon aquí el <code>.exe</code> real del juego
-          </span>
-        </label>
-
-        <label className="campo-form">
-          <span>Monitor</span>
-          <select
-            value={b.monitor_id}
-            disabled={bloqueado}
-            onChange={(e) => cambiar({ monitor_id: e.currentTarget.value, modo: null })}
-          >
-            <option value={MONITOR_PRINCIPAL}>Principal</option>
-            {otrosMonitores.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nombre}
-              </option>
-            ))}
-            {opcionExtra !== null && <option value={b.monitor_id}>{opcionExtra}</option>}
-          </select>
-          {monitor && <span className="ayuda">Modo actual: {formatearModo(monitor.modo_actual)}</span>}
-          {noConectado && (
-            <span className="aviso">Ese monitor no está conectado. Se conserva el perfil guardado.</span>
-          )}
-        </label>
-
-        <div className="campo-form">
-          <SelectorModo
-            modos={modosMostrados}
-            seleccionado={seleccionado}
-            deshabilitado={bloqueado || !conectado}
-            onCambiar={alElegirModo}
-          />
-          {fueraDeLista && conectado && !cargando && (
-            <span className="aviso">Ese modo no aparece en la lista de este monitor.</span>
-          )}
-          {falta1440 && <span className="aviso">{AVISO_SIN_1440}</span>}
-          {errorModos && (
-            <span className="error" role="alert" data-codigo={errorModos.codigo}>
-              {errorModos.mensaje}
-            </span>
-          )}
+          <div className="campo-form">
+            <SelectorModo
+              modos={modosMostrados}
+              seleccionado={seleccionado}
+              deshabilitado={bloqueado || !conectado}
+              onCambiar={alElegirModo}
+            />
+            {fueraDeLista && conectado && !cargando && (
+              <span className="aviso">Ese modo no aparece en la lista de este monitor.</span>
+            )}
+            {falta1440 && <span className="aviso">{AVISO_SIN_1440}</span>}
+            {errorModos && (
+              <MensajeError codigo={errorModos.codigo} mensaje={errorModos.mensaje} enLinea alerta />
+            )}
+          </div>
         </div>
 
         <div className="campo-form">
@@ -280,27 +437,31 @@ export function EditorJuego({ juego, guardar, onSalir }: Props) {
               }}
               disabled={!puedeProbar}
             >
-              Probar perfil
+              PROBAR PERFIL
             </button>
           </div>
           {sesionDeAplicar && (
-            <span className="nota">Cuando termines de probar, dale Restaurar arriba.</span>
+            <span className="nota">Cuando termines de probar, dale RESTAURAR arriba.</span>
           )}
           {sesionDeJuego && (
             <span className="nota">No se puede probar mientras hay un juego en curso.</span>
           )}
-          {sesionIlegible && <span className="nota">Primero dale Restaurar arriba.</span>}
+          {sesionIlegible && <span className="nota">Primero dale RESTAURAR arriba.</span>}
           {!sesionActiva && !sesionIlegible && conectado && esElActual && (
             <span className="nota">Ese modo ya está puesto.</span>
           )}
         </div>
 
-        <div className="acciones">
-          <button type="submit" disabled={bloqueado || seleccionado === null}>
-            {guardando ? "Guardando…" : "Guardar"}
-          </button>
+        <div className="acciones editor-acciones">
           <button type="button" onClick={alCancelar} disabled={bloqueado}>
-            Cancelar
+            CANCELAR
+          </button>
+          <button
+            type="submit"
+            className="boton-principal"
+            disabled={bloqueado || dialogoAbierto || seleccionado === null}
+          >
+            {guardando ? "GUARDANDO…" : "GUARDAR"}
           </button>
         </div>
       </form>

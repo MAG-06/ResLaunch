@@ -3,7 +3,7 @@
 
 use std::sync::mpsc::SyncSender;
 
-use crate::dominio::{ErrorApp, Evento, Juego, LecturaSesion, Modo, Monitor, Sesion};
+use crate::dominio::{ErrorApp, Evento, Juego, LecturaSesion, Modo, Monitor, Sesion, TipoImagen};
 
 /// Acceso a las pantallas del sistema.
 ///
@@ -107,10 +107,41 @@ pub trait RepoJuegos {
 }
 
 /// Diálogo para elegir archivos. No falla: si el diálogo no se puede abrir,
-/// devuelve `None` y el detalle va al registro técnico.
+/// devuelve `None` y el detalle va al registro técnico. Uno a la vez: si ya
+/// hay uno abierto (de cualquier tipo), devuelve `None`.
 pub trait SelectorArchivos {
     /// Ruta completa del `.exe` elegido, o `None` si se cancela.
     fn elegir_exe(&self) -> Option<String>;
+
+    /// Ruta completa de la imagen elegida (el filtro muestra PNG, JPG y
+    /// WebP), o `None` si se cancela. Que sea una imagen válida lo revisa
+    /// quien la use.
+    fn elegir_imagen(&self) -> Option<String>;
+}
+
+/// Archivos de portada (en la app real, `<datos>/portadas/<id>.<ext>`).
+///
+/// Solo lee y escribe bytes: validar tipo y tamaño es cosa del caso de uso.
+/// Las lecturas traen como mucho [`crate::dominio::MAX_PORTADA`] + 1 bytes, lo justo para
+/// saber que un archivo se pasa sin cargarlo entero.
+pub trait RepoPortadas {
+    /// Bytes del archivo que eligió el usuario (ruta completa).
+    /// Error: `IMAGEN_INVALIDA` si no existe o no se puede leer.
+    fn leer_origen(&self, ruta: &str) -> Result<Vec<u8>, ErrorApp>;
+
+    /// Escribe `bytes` en `portadas/<id>.<ext>` de forma atómica (si ya
+    /// estaba, lo reemplaza). `id` tiene que cumplir
+    /// [`crate::dominio::id_sirve_para_archivo`]. Error: `FALLO_GUARDAR`.
+    fn guardar(&self, id: &str, tipo: TipoImagen, bytes: &[u8]) -> Result<(), ErrorApp>;
+
+    /// Bytes de `ruta_relativa` dentro de la carpeta de datos, o `None` si
+    /// no está, no se puede leer o la ruta no es segura
+    /// ([`crate::dominio::ruta_relativa_segura`]).
+    fn leer(&self, ruta_relativa: &str) -> Option<Vec<u8>>;
+
+    /// Borra `portadas/<id>.png`, `.jpg` y `.webp`, menos la de `conservar`.
+    /// No falla: lo que no se pueda borrar va al registro técnico.
+    fn borrar(&self, id: &str, conservar: Option<TipoImagen>);
 }
 
 /// Abre el exe del juego (o su launcher). Es genérico: nada especial para

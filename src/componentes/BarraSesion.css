@@ -1,0 +1,56 @@
+.barra-sesion {
+  position: sticky;
+  top: 8px;
+  z-index: 1;
+}
+
+/* Con una sesión activa (algo está cambiado), la barra brilla. */
+.barra-sesion[data-activa="true"] {
+  border-color: var(--acento);
+  box-shadow: var(--brillo);
+}
+
+.barra-fila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.barra-estado {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.barra-estado strong {
+  letter-spacing: 0.06em;
+  color: var(--texto);
+}
+
+.barra-sesion[data-activa="true"] .barra-estado strong {
+  color: var(--acento);
+  text-shadow: var(--brillo-texto);
+}
+
+.barra-estado strong[data-estado="error"] {
+  color: var(--acento-suave);
+}
+
+.barra-modos {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 16px;
+  margin: 10px 0 0;
+}
+
+.barra-modos dt {
+  color: var(--texto-apagado);
+}
+
+.barra-modos dd {
+  margin: 0;
+}

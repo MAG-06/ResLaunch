@@ -23,8 +23,10 @@ pub use recuperar_sesion::RecuperarSesion;
 pub use restaurar::{Origen, Restaurar};
 pub use terminar_sesion::{Fin, TerminarSesion};
 
-use crate::dominio::{ErrorApp, Juego, Modo, Monitor, Sesion};
-use crate::puertos::{Pantalla, RepoJuegos, RepoSesion};
+use crate::dominio::{
+    ErrorApp, Juego, Modo, Monitor, Sesion, data_url, revisar_imagen, ruta_relativa_segura,
+};
+use crate::puertos::{Pantalla, RepoJuegos, RepoPortadas, RepoSesion};
 
 /// Turno compartido para que nada que cambie la pantalla o la sesión se pise
 /// (aplicar, restaurar, recuperar, jugar, detener y el final de la
@@ -121,11 +123,12 @@ impl ControlSesion {
 }
 
 /// Consultas de solo lectura: `listar_monitores`, `listar_modos`,
-/// `estado_sesion` y `listar_juegos`.
+/// `estado_sesion`, `listar_juegos` y `leer_portada`. Ninguna toma el turno.
 pub struct Consultas {
     pantalla: Arc<dyn Pantalla + Send + Sync>,
     repo: Arc<dyn RepoSesion + Send + Sync>,
     juegos: Arc<dyn RepoJuegos + Send + Sync>,
+    portadas: Arc<dyn RepoPortadas + Send + Sync>,
 }
 
 impl Consultas {
@@ -133,17 +136,48 @@ impl Consultas {
         pantalla: Arc<dyn Pantalla + Send + Sync>,
         repo: Arc<dyn RepoSesion + Send + Sync>,
         juegos: Arc<dyn RepoJuegos + Send + Sync>,
+        portadas: Arc<dyn RepoPortadas + Send + Sync>,
     ) -> Self {
         Self {
             pantalla,
             repo,
             juegos,
+            portadas,
         }
     }
 
     /// Los juegos de `games.json`. Error: `DATOS_INVALIDOS`.
     pub fn listar_juegos(&self) -> Result<Vec<Juego>, ErrorApp> {
         self.juegos.listar()
+    }
+
+    /// La portada como data URL (`data:image/png;base64,…`, con el tipo
+    /// real de los bytes). `None` si no tiene, si la ruta es absoluta o
+    /// tiene `..`, si el archivo no está, no es PNG/JPG/WebP o pasa de 2 MB.
+    ///
+    /// Errores: `JUEGO_NO_EXISTE`, `DATOS_INVALIDOS` (`games.json` dañado).
+    pub fn leer_portada(&self, id: &str) -> Result<Option<String>, ErrorApp> {
+        let juego = self
+            .juegos
+            .buscar(id)?
+            .ok_or_else(ErrorApp::juego_no_existe)?;
+        let Some(ruta) = juego.portada.as_deref() else {
+            return Ok(None);
+        };
+        if !ruta_relativa_segura(ruta) {
+            registrar!("[portadas] «{id}» tiene una ruta no permitida: {ruta}");
+            return Ok(None);
+        }
+        let Some(bytes) = self.portadas.leer(ruta) else {
+            return Ok(None);
+        };
+        match revisar_imagen(&bytes) {
+            Ok(tipo) => Ok(Some(data_url(tipo, &bytes))),
+            Err(motivo) => {
+                registrar!("[portadas] la portada de «{id}» no sirve: {motivo}");
+                Ok(None)
+            }
+        }
     }
 
     pub fn listar_monitores(&self) -> Vec<Monitor> {
@@ -185,7 +219,10 @@ pub(crate) fn exigir_monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adaptadores::simulado::{PantallaSimulada, RepoJuegosMemoria, RepoSesionMemoria};
+    use crate::adaptadores::simulado::{
+        PantallaSimulada, RepoJuegosMemoria, RepoPortadasMemoria, RepoSesionMemoria,
+    };
+    use crate::dominio::{MAX_PORTADA, TipoImagen, imagen_de_prueba};
 
     fn consultas() -> (Consultas, Arc<RepoSesionMemoria>) {
         let repo = Arc::new(RepoSesionMemoria::default());
@@ -193,8 +230,89 @@ mod tests {
             Arc::new(PantallaSimulada::new()),
             repo.clone(),
             Arc::new(RepoJuegosMemoria::con_ejemplos()),
+            Arc::new(RepoPortadasMemoria::new()),
         );
         (c, repo)
+    }
+
+    /// Consultas con un juego `x` cuya `portada` es `ruta` y, si hay
+    /// `bytes`, ese archivo guardado en esa ruta.
+    fn con_portada(
+        ruta: Option<&str>,
+        bytes: Option<&[u8]>,
+    ) -> (Consultas, Arc<RepoJuegosMemoria>) {
+        let mut juego = RepoJuegosMemoria::juego("x", "X", r"C:\x.exe");
+        juego.portada = ruta.map(str::to_string);
+        let juegos = Arc::new(RepoJuegosMemoria::new(vec![juego]));
+        let portadas = Arc::new(RepoPortadasMemoria::new());
+        if let (Some(ruta), Some(bytes)) = (ruta, bytes) {
+            portadas.poner_guardada(ruta, bytes);
+        }
+        let c = Consultas::new(
+            Arc::new(PantallaSimulada::new()),
+            Arc::new(RepoSesionMemoria::default()),
+            juegos.clone(),
+            portadas,
+        );
+        (c, juegos)
+    }
+
+    #[test]
+    fn leer_portada_da_data_url_con_el_tipo_real() {
+        let png = RepoPortadasMemoria::PNG_DEMO;
+        let (c, _) = con_portada(Some("portadas/x.png"), Some(&png));
+        let url = c.leer_portada("x").unwrap().unwrap();
+        assert!(
+            url.starts_with("data:image/png;base64,iVBORw0KGgo"),
+            "{url}"
+        );
+
+        // La extensión miente: manda el contenido.
+        let jpg = imagen_de_prueba(TipoImagen::Jpg, 10);
+        let (c, _) = con_portada(Some("portadas/x.png"), Some(&jpg));
+        let url = c.leer_portada("x").unwrap().unwrap();
+        assert!(url.starts_with("data:image/jpeg;base64,/9j/"), "{url}");
+
+        let webp = imagen_de_prueba(TipoImagen::Webp, MAX_PORTADA);
+        let (c, _) = con_portada(Some(r"portadas\x.webp"), Some(&webp));
+        let url = c.leer_portada("x").unwrap().unwrap();
+        assert!(url.starts_with("data:image/webp;base64,UklGR"), "{url}");
+    }
+
+    #[test]
+    fn leer_portada_sin_portada_o_que_no_sirve_es_null() {
+        let png = imagen_de_prueba(TipoImagen::Png, 10);
+        let grande = imagen_de_prueba(TipoImagen::Png, MAX_PORTADA + 1);
+        let casos: [(Option<&str>, Option<&[u8]>); 8] = [
+            (None, None),
+            (Some("portadas/x.png"), None),
+            (Some("portadas/x.png"), Some(b"texto")),
+            (Some("portadas/x.png"), Some(b"")),
+            (Some("portadas/x.png"), Some(&grande)),
+            (Some(r"C:\Imagenes\x.png"), Some(&png)),
+            (Some("../x.png"), Some(&png)),
+            (Some(r"portadas\..\..\x.png"), Some(&png)),
+        ];
+        for (ruta, bytes) in casos {
+            let (c, _) = con_portada(ruta, bytes);
+            assert_eq!(c.leer_portada("x").unwrap(), None, "{ruta:?}");
+        }
+    }
+
+    #[test]
+    fn leer_portada_de_juego_que_no_existe_o_con_games_json_danado() {
+        let (c, juegos) = con_portada(None, None);
+        assert!(
+            c.leer_portada("no-esta")
+                .unwrap_err()
+                .es(ErrorApp::JUEGO_NO_EXISTE)
+        );
+        juegos.forzar_danado(true);
+        assert!(
+            c.leer_portada("x")
+                .unwrap_err()
+                .es(ErrorApp::DATOS_INVALIDOS)
+        );
     }
 
     #[test]

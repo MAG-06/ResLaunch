@@ -75,7 +75,7 @@ export function guardarJuego(juego: JuegoEntrada): Promise<Juego> {
   return llamar<Juego>("guardar_juego", { juego });
 }
 
-/** Quita el juego de la lista (no toca el juego en el disco). */
+/** Quita el juego de la lista y su portada (no toca el juego en el disco). */
 export function borrarJuego(id: string): Promise<null> {
   return llamar<null>("borrar_juego", { id });
 }
@@ -86,6 +86,36 @@ export function borrarJuego(id: string): Promise<null> {
  */
 export function elegirExe(): Promise<string | null> {
   return llamar<string | null>("elegir_exe");
+}
+
+/**
+ * Abre el diálogo de Windows para elegir una imagen (PNG, JPG o WebP).
+ * `null` = se canceló o ya había un diálogo abierto.
+ */
+export function elegirImagen(): Promise<string | null> {
+  return llamar<string | null>("elegir_imagen");
+}
+
+/**
+ * Copia la imagen como portada del juego y devuelve el juego actualizado.
+ * Se revisa la imagen primero: si no sirve, `IMAGEN_INVALIDA` (aunque el
+ * juego tampoco exista).
+ */
+export function ponerPortada(id: string, ruta: string): Promise<Juego> {
+  return llamar<Juego>("poner_portada", { id, ruta });
+}
+
+/** Quita la portada del juego (sin portada no es error). */
+export function quitarPortada(id: string): Promise<Juego> {
+  return llamar<Juego>("quitar_portada", { id });
+}
+
+/**
+ * La portada como `data:image/...;base64,…`, o `null` si no tiene o el
+ * archivo no sirve. Puede ser texto grande: pedir de a una.
+ */
+export function leerPortada(id: string): Promise<string | null> {
+  return llamar<string | null>("leer_portada", { id });
 }
 
 /** Aplica el perfil del juego, lo abre y empieza a vigilarlo. */

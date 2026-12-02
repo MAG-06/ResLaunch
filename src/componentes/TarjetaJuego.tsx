@@ -2,9 +2,14 @@
 
 import { formatearPerfil } from "../modelo/modos";
 import type { Juego } from "../modelo/tipos";
+import { Portada } from "./Portada";
+
+import "./TarjetaJuego.css";
 
 interface Props {
   juego: Juego;
+  /** Data URL de la portada; `null` / `undefined` = se ve la inicial. */
+  portada: string | null | undefined;
   /** "Principal", "Pantalla 2" o "No conectado". */
   nombreMonitor: string;
   /** Es el juego de la sesión activa. */
@@ -18,13 +23,9 @@ interface Props {
   onBorrar: () => void;
 }
 
-function inicial(nombre: string): string {
-  const primera = Array.from(nombre.trim())[0];
-  return primera ? primera.toLocaleUpperCase() : "?";
-}
-
 export function TarjetaJuego({
   juego,
+  portada,
   nombreMonitor,
   enUso,
   jugarDeshabilitado,
@@ -36,26 +37,34 @@ export function TarjetaJuego({
 }: Props) {
   return (
     <li className="tarjeta-juego" data-en-uso={enUso}>
-      <span className="inicial" aria-hidden="true">
-        {inicial(juego.nombre)}
-      </span>
+      <Portada url={portada} nombre={juego.nombre} tamano="chica" />
       <div className="datos-juego">
         <strong>{juego.nombre}</strong>
-        {enUso && <span className="etiqueta">En curso</span>}
         <span className="nota">
           {formatearPerfil(juego.perfil)} · {nombreMonitor}
         </span>
+        {enUso && <span className="en-curso">● EN CURSO</span>}
         {pistaJugar && <span className="nota">{pistaJugar}</span>}
       </div>
       <div className="botones-juego">
-        <button type="button" onClick={onJugar} disabled={jugarDeshabilitado}>
-          Jugar
+        <button
+          type="button"
+          className="boton-principal"
+          onClick={onJugar}
+          disabled={jugarDeshabilitado}
+        >
+          JUGAR
         </button>
         <button type="button" onClick={onEditar} disabled={editarDeshabilitado}>
-          Editar
+          EDITAR
         </button>
-        <button type="button" className="peligro" onClick={onBorrar} disabled={editarDeshabilitado}>
-          Borrar
+        <button
+          type="button"
+          className="boton-peligro"
+          onClick={onBorrar}
+          disabled={editarDeshabilitado}
+        >
+          BORRAR
         </button>
       </div>
     </li>

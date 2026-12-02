@@ -1,0 +1,40 @@
+.portada {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background-color: var(--superficie);
+}
+
+.portada[data-tamano="chica"] {
+  width: 96px;
+  height: 54px;
+}
+
+.portada[data-tamano="grande"] {
+  width: 220px;
+  height: 124px;
+}
+
+.portada img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.portada-inicial {
+  font-weight: 700;
+  color: var(--acento);
+}
+
+.portada[data-tamano="chica"] .portada-inicial {
+  font-size: 1.5em;
+}
+
+.portada[data-tamano="grande"] .portada-inicial {
+  font-size: 3em;
+}

@@ -1,0 +1,12 @@
+.selector-modo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.selector-modo > span {
+  font-size: 0.85em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--texto-apagado);
+}
