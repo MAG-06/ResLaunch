@@ -3,6 +3,9 @@
 import type { Restauracion } from "../contexto/sesionReducer";
 import { formatearModo } from "../modelo/modos";
 import { MOTIVOS, type ErrorApp, type EstadoAtajo, type EstadoSesion, type Sesion } from "../modelo/tipos";
+import { MensajeError } from "./MensajeError";
+
+import "./BarraSesion.css";
 
 const AVISO_NO_CERRAR =
   "No cierres ResLaunch mientras juegas: tu juego volvería a la resolución normal.";
@@ -30,16 +33,16 @@ interface Props {
 function etiqueta(estado: EstadoSesion, deJuego: boolean, detectado: boolean): string {
   switch (estado) {
     case "idle":
-      return "Sin cambios";
+      return "> SIN CAMBIOS";
     case "aplicando":
-      return "Aplicando…";
+      return "> APLICANDO…";
     case "restaurando":
-      return "Restaurando…";
+      return "> RESTAURANDO…";
     case "error":
-      return "Error";
+      return "> ERROR";
     case "jugando":
-      if (!deJuego) return "Modo aplicado";
-      return detectado ? "Jugando" : "Esperando el juego…";
+      if (!deJuego) return "> MODO APLICADO";
+      return detectado ? "> JUGANDO" : "> ESPERANDO EL JUEGO…";
   }
 }
 
@@ -88,35 +91,35 @@ export function BarraSesion({
   let boton = null;
   if (activa && deJuego) {
     boton = (
-      <button type="button" className="peligro" onClick={onDetener} disabled={ocupado}>
-        Detener
+      <button type="button" className="boton-peligro" onClick={onDetener} disabled={ocupado}>
+        [ DETENER ]
       </button>
     );
   } else if (activa || sesionIlegible) {
     boton = (
       <button type="button" onClick={onRestaurar} disabled={ocupado}>
-        Restaurar
+        [ RESTAURAR ]
       </button>
     );
   }
 
   return (
-    <section className="tarjeta barra-sesion" aria-live="polite">
+    <section className="tarjeta barra-sesion" data-activa={activa} aria-live="polite">
       <div className="barra-fila">
-        <div>
+        <div className="barra-estado">
           <strong data-estado={estado}>{etiqueta(estado, deJuego, detectado)}</strong>
-          {deJuego && nombreJuego && <span className="etiqueta">{nombreJuego}</span>}
+          {deJuego && nombreJuego && <span className="chip">{nombreJuego}</span>}
         </div>
         {boton}
       </div>
 
       {activa && sesion?.modo_original && (
-        <dl>
-          <dt>Modo original guardado</dt>
+        <dl className="barra-modos">
+          <dt>modo_original</dt>
           <dd>{formatearModo(sesion.modo_original)}</dd>
           {sesion.modo_aplicado && (
             <>
-              <dt>Modo aplicado</dt>
+              <dt>modo_aplicado</dt>
               <dd>{formatearModo(sesion.modo_aplicado)}</dd>
             </>
           )}
@@ -131,18 +134,14 @@ export function BarraSesion({
 
       {deJuego && <p className="aviso">{AVISO_NO_CERRAR}</p>}
 
-      {error && (
-        <p className="error" role="alert" data-codigo={error.codigo}>
-          {error.mensaje}
-        </p>
-      )}
+      {error && <MensajeError codigo={error.codigo} mensaje={error.mensaje} alerta />}
 
       {atajo &&
         (atajo.registrado ? (
-          <p className="nota">Emergencia: {atajo.combinacion}</p>
+          <p className="nota">emergencia :: {atajo.combinacion}</p>
         ) : (
           <p className="aviso">
-            Atajo de emergencia no disponible: otra app usa {atajo.combinacion}. Usa Detener o el
+            Atajo de emergencia no disponible: otra app usa {atajo.combinacion}. Usa DETENER o el
             ícono de la bandeja.
           </p>
         ))}

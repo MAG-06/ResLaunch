@@ -8,6 +8,7 @@ mod evento;
 mod juego;
 mod modo;
 mod monitor;
+mod portada;
 mod sesion;
 
 pub use atajo::{COMBINACION_ATAJO, EstadoAtajo};
@@ -22,4 +23,10 @@ pub use juego::{
 };
 pub use modo::Modo;
 pub use monitor::{Monitor, numerar_monitores};
+#[cfg(test)]
+pub use portada::imagen_de_prueba;
+pub use portada::{
+    CARPETA_PORTADAS, MAX_PORTADA, MotivoImagen, TipoImagen, data_url, id_sirve_para_archivo,
+    revisar_imagen, ruta_portada, ruta_relativa_segura, tipo_de_ruta_propia,
+};
 pub use sesion::{LecturaSesion, Sesion, iso8601_utc};

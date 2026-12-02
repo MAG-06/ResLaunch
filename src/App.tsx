@@ -1,5 +1,3 @@
-import "./App.css";
-
 import { useEffect, useState } from "react";
 
 import { BarraSesion } from "./componentes/BarraSesion";
@@ -9,7 +7,7 @@ import { detenerPideConfirmacion } from "./contexto/sesionReducer";
 import { useAtajo } from "./hooks/useAtajo";
 import { useJuegos } from "./hooks/useJuegos";
 import { useSesion } from "./hooks/useSesion";
-import type { Juego } from "./modelo/tipos";
+import type { ErrorApp, Juego } from "./modelo/tipos";
 import { Biblioteca } from "./vistas/Biblioteca";
 import { EditorJuego } from "./vistas/EditorJuego";
 
@@ -17,7 +15,14 @@ const MENSAJE_DETENER =
   "El juego sigue abierto. Al volver a tu resolución normal se puede ver cortado; lo mejor es cerrar el juego primero.";
 
 /** Qué se ve debajo de la barra (sin router). */
-type Vista = { tipo: "lista" } | { tipo: "editor"; juego: Juego | null };
+type Vista =
+  | { tipo: "lista" }
+  | {
+      tipo: "editor";
+      juego: Juego | null;
+      /** El juego se guardó pero su portada no: se muestra al abrir el editor. */
+      errorPortada?: ErrorApp;
+    };
 
 /**
  * Marco de la app: la barra de sesión (con la confirmación de Detener)
@@ -57,7 +62,7 @@ function Marco() {
 
   return (
     <main className="app">
-      <h1>ResLaunch</h1>
+      <h1>RESLAUNCH</h1>
 
       <BarraSesion
         sesion={sesion.sesion}
@@ -82,8 +87,12 @@ function Marco() {
         <EditorJuego
           key={vista.juego?.id ?? "nuevo"}
           juego={vista.juego}
-          guardar={juegos.guardar}
+          errorPortadaInicial={vista.errorPortada ?? null}
+          acciones={juegos}
           onSalir={() => setVista({ tipo: "lista" })}
+          onGuardadoSinPortada={(juego, errorPortada) =>
+            setVista({ tipo: "editor", juego, errorPortada })
+          }
         />
       )}
 

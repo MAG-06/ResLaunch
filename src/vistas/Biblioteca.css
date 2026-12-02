@@ -1,0 +1,104 @@
+.encabezado {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.encabezado h2 {
+  margin: 0;
+}
+
+.juegos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* El interruptor de la lluvia va en minúsculas, como un comando. */
+.boton-lluvia {
+  padding: 0.2em 0.6em;
+  font-size: 0.85em;
+  font-weight: 400;
+  text-transform: none;
+  border-color: var(--borde);
+  color: var(--texto-apagado);
+}
+
+.boton-lluvia[aria-pressed="true"] {
+  color: var(--acento);
+}
+
+/* ---------- Biblioteca vacía ---------- */
+
+.vacia {
+  position: relative;
+  min-height: 340px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--borde-tarjeta);
+  border-radius: var(--radio-grande);
+  background-color: var(--fondo);
+}
+
+/* Oscurece el centro para que el texto se lea sobre la lluvia. */
+.vacia-velo {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(0, 0, 0, 0.95) 0%,
+    rgba(0, 0, 0, 0.85) 35%,
+    rgba(0, 0, 0, 0.2) 75%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.vacia-contenido {
+  position: relative;
+  max-width: 420px;
+  padding: 24px;
+  text-align: center;
+}
+
+.vacia-contenido p {
+  margin: 0 0 8px;
+}
+
+.vacia-linea {
+  color: var(--acento);
+}
+
+.vacia-titulo {
+  font-size: 1.2em;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--texto);
+}
+
+.vacia-contenido button {
+  margin-top: 12px;
+}
+
+.cursor {
+  animation: parpadeo 1s steps(1) infinite;
+}
+
+@keyframes parpadeo {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cursor {
+    animation: none;
+  }
+}

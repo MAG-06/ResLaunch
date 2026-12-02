@@ -15,10 +15,17 @@
 //! (probado en real). Los de solo lectura son rápidos y quedan síncronos.
 //! `guardar_juego` y `borrar_juego` no cambian la pantalla, pero esperan el
 //! turno (que `aplicar_modo` o `jugar` pueden tener unos segundos): son
-//! `async` para no congelar la ventana mientras esperan.
+//! `async` para no congelar la ventana mientras esperan. `elegir_exe` y
+//! `elegir_imagen` también son `async`: el diálogo corre en su propio hilo y
+//! la ventana no espera.
 //!
 //! `invoke("guardar_juego", { juego })`: los campos de `juego` van en
 //! snake_case, igual que en la respuesta de `listar_juegos`.
+//!
+//! Portadas: `invoke("poner_portada", { id, ruta })`,
+//! `invoke("quitar_portada", { id })` e `invoke("leer_portada", { id })`.
+//! `poner_portada` y `quitar_portada` esperan el turno; `leer_portada` lee y
+//! codifica hasta 2 MB. Los tres son `async` para no frenar la ventana.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -35,7 +42,7 @@ use crate::dominio::{
     AccionSalir, ErrorApp, EstadoAtajo, Evento, Juego, JuegoEntrada, Modo, Monitor,
     SalirSolicitado, Sesion, TipoSesion,
 };
-use crate::puertos::{Atajo, Notificador, SelectorArchivos};
+use crate::puertos::{Atajo, Notificador, RepoPortadas, SelectorArchivos};
 
 /// Cuánto se espera el turno al cerrar la app antes de saltarse la limpieza.
 const ESPERA_AL_SALIR: Duration = Duration::from_millis(300);
@@ -67,6 +74,7 @@ impl Estado {
     pub fn new(
         puertos: PuertosJuego,
         selector: Arc<dyn SelectorArchivos + Send + Sync>,
+        portadas: Arc<dyn RepoPortadas + Send + Sync>,
         tiempos: TiemposVigilancia,
     ) -> Self {
         let control = Arc::new(ControlSesion::new());
@@ -82,10 +90,11 @@ impl Estado {
             juegos.clone(),
             repo.clone(),
             lanzador.clone(),
+            portadas.clone(),
             control.clone(),
         );
         Self {
-            consultas: Consultas::new(pantalla.clone(), repo.clone(), juegos.clone()),
+            consultas: Consultas::new(pantalla.clone(), repo.clone(), juegos.clone(), portadas),
             aplicar: AplicarModo::new(pantalla.clone(), repo.clone()),
             terminar: TerminarSesion::new(pantalla.clone(), repo.clone()),
             restaurar: Arc::new(Restaurar::new(
@@ -278,6 +287,39 @@ pub async fn elegir_exe(estado: State<'_, Estado>) -> Result<Option<String>, Err
     Ok(estado.selector.elegir_exe())
 }
 
+/// Como `elegir_exe`, con filtro de imágenes (PNG, JPG, WebP). Comparte el
+/// "uno a la vez" con `elegir_exe`. Responde la ruta o `null`.
+#[tauri::command]
+pub async fn elegir_imagen(estado: State<'_, Estado>) -> Result<Option<String>, ErrorApp> {
+    Ok(estado.selector.elegir_imagen())
+}
+
+/// Copia la imagen a `portadas/` y responde el juego con su `portada`.
+/// Se puede aunque el juego esté en uso.
+#[tauri::command]
+pub async fn poner_portada(
+    estado: State<'_, Estado>,
+    id: String,
+    ruta: String,
+) -> Result<Juego, ErrorApp> {
+    estado.gestionar.poner_portada(&id, &ruta)
+}
+
+/// Responde el juego con `portada: null`. Sin portada no es error.
+#[tauri::command]
+pub async fn quitar_portada(estado: State<'_, Estado>, id: String) -> Result<Juego, ErrorApp> {
+    estado.gestionar.quitar_portada(&id)
+}
+
+/// `data:image/<tipo>;base64,…` o `null` si no hay una portada que sirva.
+#[tauri::command]
+pub async fn leer_portada(
+    estado: State<'_, Estado>,
+    id: String,
+) -> Result<Option<String>, ErrorApp> {
+    estado.consultas.leer_portada(&id)
+}
+
 /// Responde en cuanto el juego se lanzó; la vigilancia sigue en su hilo
 /// (se suelta el `JoinHandle`).
 #[tauri::command]
@@ -299,7 +341,7 @@ mod tests {
     use super::*;
     use crate::adaptadores::simulado::{
         AtajoSimulado, LanzadorSimulado, NotificadorMemoria, PantallaSimulada, RepoJuegosMemoria,
-        RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
+        RepoPortadasMemoria, RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
     };
     use crate::casos_uso::AplicarModo;
     use crate::dominio::{Evento, Modo, Motivo};
@@ -326,6 +368,7 @@ mod tests {
                 notificador: notificador.clone(),
             },
             Arc::new(SelectorArchivosSimulado::new()),
+            Arc::new(RepoPortadasMemoria::new()),
             TiemposVigilancia::default(),
         );
         Entorno {

@@ -1,0 +1,55 @@
+.tarjeta-juego {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid var(--borde-tarjeta);
+  border-radius: var(--radio-grande);
+  background-color: var(--fondo);
+}
+
+.tarjeta-juego[data-en-uso="true"] {
+  border-color: var(--acento);
+  box-shadow: var(--brillo);
+}
+
+.datos-juego {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.datos-juego strong {
+  color: var(--texto);
+}
+
+.datos-juego .nota {
+  margin: 0;
+}
+
+.en-curso {
+  font-size: 0.85em;
+  font-weight: 700;
+  color: var(--acento);
+  text-shadow: var(--brillo-texto);
+}
+
+.botones-juego {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+/* Ventana angosta: los botones bajan a su propia fila. */
+@media (max-width: 600px) {
+  .tarjeta-juego {
+    flex-wrap: wrap;
+  }
+
+  .botones-juego {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+}

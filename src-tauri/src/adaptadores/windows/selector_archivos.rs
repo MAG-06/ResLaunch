@@ -7,9 +7,11 @@
 //!   deshabilitada mientras está abierto (no se puede hacer clic detrás ni
 //!   abrir un segundo diálogo). El dueño vive en otro hilo; Windows une sus
 //!   colas de entrada mientras tanto. Sin `padre`, se abre suelto.
-//! - Uno a la vez: si ya hay un diálogo abierto (p. ej. una segunda llamada
-//!   desde otra ventana que el modal no bloquea), la nueva devuelve `None`.
-//! - Filtro "Programas (*.exe)"; el archivo tiene que existir.
+//! - Uno a la vez, entre `elegir_exe` y `elegir_imagen`: si ya hay un
+//!   diálogo abierto (p. ej. una segunda llamada desde otra ventana que el
+//!   modal no bloquea), la nueva devuelve `None`.
+//! - Filtro "Programas (*.exe)" o "Imágenes (PNG, JPG, WebP)"; el archivo
+//!   tiene que existir. El filtro solo ayuda: quien use la ruta la valida.
 //! - Cancelar → `None` sin registro. Cualquier otro fallo → `None` y el
 //!   detalle al registro.
 
@@ -27,9 +29,32 @@ use windows::Win32::UI::Shell::{
     FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FileOpenDialog,
     IFileOpenDialog, SIGDN_FILESYSPATH,
 };
-use windows::core::{HRESULT, w};
+use windows::core::{HRESULT, PCWSTR, w};
 
 use crate::puertos::SelectorArchivos;
+
+/// Qué muestra el diálogo.
+struct Filtro {
+    nombre: PCWSTR,
+    patron: PCWSTR,
+    titulo: PCWSTR,
+}
+
+// SAFETY: solo apunta a cadenas `w!` estáticas e inmutables; se puede
+// leer desde cualquier hilo.
+unsafe impl Sync for Filtro {}
+
+static FILTRO_EXE: Filtro = Filtro {
+    nombre: w!("Programas (*.exe)"),
+    patron: w!("*.exe"),
+    titulo: w!("Elegir el ejecutable del juego"),
+};
+
+static FILTRO_IMAGEN: Filtro = Filtro {
+    nombre: w!("Imágenes (*.png, *.jpg, *.jpeg, *.webp)"),
+    patron: w!("*.png;*.jpg;*.jpeg;*.webp"),
+    titulo: w!("Elegir la portada del juego"),
+};
 
 pub struct SelectorArchivosWindows {
     /// `HWND` de la ventana dueña como número (`HWND` no es `Send`).
@@ -50,6 +75,16 @@ impl SelectorArchivosWindows {
 
 impl SelectorArchivos for SelectorArchivosWindows {
     fn elegir_exe(&self) -> Option<String> {
+        self.elegir(&FILTRO_EXE)
+    }
+
+    fn elegir_imagen(&self) -> Option<String> {
+        self.elegir(&FILTRO_IMAGEN)
+    }
+}
+
+impl SelectorArchivosWindows {
+    fn elegir(&self, filtro: &'static Filtro) -> Option<String> {
         let Some(_abierto) = self.abierto.tomar() else {
             registrar!("[selector] ya hay un diálogo abierto; se ignora la llamada");
             return None;
@@ -57,7 +92,7 @@ impl SelectorArchivos for SelectorArchivosWindows {
         let padre = self.padre;
         let hilo = thread::Builder::new()
             .name("reslaunch-dialogo".into())
-            .spawn(move || abrir_dialogo(padre));
+            .spawn(move || abrir_dialogo(padre, filtro));
         let hilo = match hilo {
             Ok(hilo) => hilo,
             Err(error) => {
@@ -80,13 +115,13 @@ impl SelectorArchivos for SelectorArchivosWindows {
 }
 
 /// Inicia COM (STA) en este hilo, muestra el diálogo y cierra COM.
-fn abrir_dialogo(padre: Option<isize>) -> windows::core::Result<Option<String>> {
+fn abrir_dialogo(padre: Option<isize>, filtro: &Filtro) -> windows::core::Result<Option<String>> {
     // SAFETY: este hilo es nuestro y todavía no usó COM. Se cierra con
     // `CoUninitialize` solo si se pudo iniciar, y todos los objetos COM se
     // sueltan dentro de `mostrar`, antes de cerrarlo.
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
-        let resultado = mostrar(padre);
+        let resultado = mostrar(padre, filtro);
         CoUninitialize();
         resultado
     }
@@ -94,19 +129,19 @@ fn abrir_dialogo(padre: Option<isize>) -> windows::core::Result<Option<String>> 
 
 /// # Safety
 /// COM tiene que estar iniciado como STA en el hilo que llama.
-unsafe fn mostrar(padre: Option<isize>) -> windows::core::Result<Option<String>> {
+unsafe fn mostrar(padre: Option<isize>, filtro: &Filtro) -> windows::core::Result<Option<String>> {
     // SAFETY: llamadas COM normales sobre objetos que se crean aquí; las
     // cadenas `w!` son estáticas y el filtro vive hasta después de `Show`.
     unsafe {
         let dialogo: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         let filtros = [COMDLG_FILTERSPEC {
-            pszName: w!("Programas (*.exe)"),
-            pszSpec: w!("*.exe"),
+            pszName: filtro.nombre,
+            pszSpec: filtro.patron,
         }];
         dialogo.SetFileTypes(&filtros)?;
         dialogo.SetFileTypeIndex(1)?;
-        dialogo.SetTitle(w!("Elegir el ejecutable del juego"))?;
+        dialogo.SetTitle(filtro.titulo)?;
         let opciones = dialogo.GetOptions()?;
         dialogo.SetOptions(
             opciones
@@ -186,6 +221,15 @@ mod tests {
         assert!(abierto.tomar().is_none(), "el segundo no entra");
         drop(primero);
         assert!(abierto.tomar().is_some(), "al cerrar se libera");
+    }
+
+    #[test]
+    fn el_filtro_de_imagen_tiene_las_cuatro_extensiones() {
+        // SAFETY: `w!` da cadenas estáticas terminadas en NUL.
+        let patron = unsafe { FILTRO_IMAGEN.patron.to_string() }.unwrap();
+        assert_eq!(patron, "*.png;*.jpg;*.jpeg;*.webp");
+        let exe = unsafe { FILTRO_EXE.patron.to_string() }.unwrap();
+        assert_eq!(exe, "*.exe");
     }
 
     #[test]

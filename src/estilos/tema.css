@@ -1,0 +1,37 @@
+/* Tema "terminal": rojo sobre negro. Solo variables; los estilos van en base.css
+   y en el .css de cada componente. Contraste sobre el negro (mínimo 4.5:1 para
+   texto): texto 14.2, acento suave 7.6, aviso 8.7, acento 5.7, apagado 4.9. */
+
+:root {
+  --fondo: #000000;
+  --superficie: #0a0000;
+
+  --acento: #ff2e2e;
+  /* Borrar y errores. */
+  --acento-suave: #ff6b6b;
+
+  --texto: #d4d4d4;
+  --texto-apagado: #7a7a7a;
+
+  /* Inputs y selects (3:1 sobre negro, lo mínimo para el borde de un control). */
+  --borde-control: #a33030;
+  /* Portadas y cajas. */
+  --borde: #4a1010;
+  /* Tarjetas. */
+  --borde-tarjeta: #2a0808;
+
+  --aviso: #c9a227;
+
+  --deshabilitado: #555555;
+  --borde-deshabilitado: #333333;
+
+  --brillo: 0 0 10px rgba(255, 46, 46, 0.6);
+  --brillo-texto: 0 0 10px rgba(255, 46, 46, 0.6);
+
+  --letra: "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  --radio: 4px;
+  --radio-grande: 6px;
+
+  color-scheme: dark;
+}

@@ -1,0 +1,183 @@
+/* Estilos generales: página, títulos, botones, campos y mensajes. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  font-family: var(--letra);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--texto);
+  background-color: var(--fondo);
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--fondo);
+}
+
+.app {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 20px 16px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.5em;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: var(--acento);
+  text-shadow: var(--brillo-texto);
+}
+
+h2 {
+  margin: 0 0 12px;
+  font-size: 1em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--acento);
+}
+
+code {
+  font-family: inherit;
+  color: var(--texto);
+}
+
+/* Caja común (barra, biblioteca, editor). */
+.tarjeta {
+  padding: 16px;
+  border: 1px solid var(--borde-tarjeta);
+  border-radius: var(--radio-grande);
+  background-color: var(--superficie);
+}
+
+/* ---------- Botones ---------- */
+
+button {
+  padding: 0.45em 0.9em;
+  border: 1px solid var(--acento);
+  border-radius: var(--radio);
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--acento);
+  background-color: transparent;
+  cursor: pointer;
+}
+
+button:hover:enabled {
+  background-color: rgba(255, 46, 46, 0.1);
+}
+
+.boton-principal {
+  color: var(--fondo);
+  background-color: var(--acento);
+}
+
+.boton-principal:hover:enabled {
+  background-color: var(--acento-suave);
+  border-color: var(--acento-suave);
+}
+
+.boton-peligro {
+  border-color: var(--acento-suave);
+  color: var(--acento-suave);
+}
+
+button:disabled,
+.boton-principal:disabled,
+.boton-peligro:disabled {
+  color: var(--deshabilitado);
+  border-color: var(--borde-deshabilitado);
+  background-color: transparent;
+  cursor: not-allowed;
+}
+
+/* ---------- Campos ---------- */
+
+input[type="text"],
+select {
+  padding: 0.45em 0.7em;
+  border: 1px solid var(--borde-control);
+  border-radius: var(--radio);
+  font: inherit;
+  color: var(--texto);
+  background-color: var(--fondo);
+}
+
+input[type="text"]::placeholder {
+  color: var(--texto-apagado);
+}
+
+input[aria-invalid="true"] {
+  border-color: var(--acento-suave);
+}
+
+input:disabled,
+select:disabled {
+  color: var(--deshabilitado);
+  border-color: var(--borde-deshabilitado);
+  cursor: not-allowed;
+}
+
+/* Foco visible con teclado en todo lo que se puede usar. */
+:focus-visible {
+  outline: 1px solid var(--acento);
+  outline-offset: 2px;
+  box-shadow: var(--brillo);
+}
+
+/* ---------- Mensajes ---------- */
+
+.nota {
+  margin: 8px 0 0;
+  font-size: 0.9em;
+  color: var(--texto-apagado);
+}
+
+.ayuda {
+  font-size: 0.85em;
+  color: var(--texto-apagado);
+}
+
+.aviso {
+  margin: 8px 0 0;
+  color: var(--aviso);
+}
+
+.error {
+  margin: 8px 0 0;
+  color: var(--acento-suave);
+  overflow-wrap: anywhere;
+}
+
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* Etiqueta chica con borde (p. ej. el nombre del juego en la barra). */
+.chip {
+  display: inline-block;
+  padding: 0 8px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  font-size: 0.85em;
+  color: var(--texto);
+  overflow-wrap: anywhere;
+}
