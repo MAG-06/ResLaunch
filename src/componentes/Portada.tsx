@@ -20,7 +20,7 @@ export function Portada({ url, nombre, tamano, alt = "" }: Props) {
   return (
     <div className="portada" data-tamano={tamano}>
       {url ? (
-        <img src={url} alt={alt} draggable={false} />
+        <img src={url} alt={alt} draggable={false} decoding="async" />
       ) : (
         <span className="portada-inicial" aria-hidden="true">
           {inicialDe(nombre)}

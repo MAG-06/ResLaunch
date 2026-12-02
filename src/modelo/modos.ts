@@ -13,9 +13,14 @@ export function claveModo(modo: Modo): string {
   return `${modo.ancho}x${modo.alto}@${modo.hz}`;
 }
 
-/** "1440x1080 @ 60 Hz". */
+/** "1440x1080 @ 60Hz". */
 export function formatearModo(modo: Modo): string {
-  return `${modo.ancho}x${modo.alto} @ ${modo.hz} Hz`;
+  return `${modo.ancho}x${modo.alto} @ ${modo.hz}Hz`;
+}
+
+/** "1440x1080@60" (barra de sesión y ventana angosta). */
+export function formatearModoCorto(modo: Modo): string {
+  return `${modo.ancho}x${modo.alto}@${modo.hz}`;
 }
 
 export function buscarPorClave(modos: Modo[], clave: string | null): Modo | null {
@@ -45,9 +50,9 @@ export function elegirPreseleccion(modos: Modo[], actual: Modo | null | undefine
   return modos.find((m) => mismoModo(m, actual)) ?? modos[0] ?? null;
 }
 
-/** "1440x1080 @ 144" (perfil de un juego). */
+/** "1440x1080 @ 144Hz" (perfil de un juego). */
 export function formatearPerfil(perfil: Modo): string {
-  return `${perfil.ancho}x${perfil.alto} @ ${perfil.hz}`;
+  return formatearModo(perfil);
 }
 
 /** Valor de `perfil.monitor_id` que significa "el monitor principal". */
@@ -64,19 +69,32 @@ export function resolverMonitor(monitores: Monitor[], monitorId: string): Monito
   return monitores.find((m) => m.id === monitorId) ?? null;
 }
 
+/** `\\.\DISPLAY2` → `DISPLAY2`. */
+function idCorto(id: string): string {
+  return id.startsWith("\\\\.\\") ? id.slice(4) : id;
+}
+
 /**
- * Texto del monitor de un perfil: "Principal", el nombre del monitor
- * ("Pantalla 2") o "No conectado". Sin la lista todavía, el id tal cual.
+ * Texto del monitor de un perfil en la tarjeta: "principal", "DISPLAY2" o
+ * "no conectado". Sin la lista todavía, el id corto.
  */
 export function nombreMonitorPerfil(
   monitores: Monitor[],
   monitorId: string,
   cargado: boolean,
 ): string {
-  if (monitorId === MONITOR_PRINCIPAL) return "Principal";
-  const monitor = monitores.find((m) => m.id === monitorId);
-  if (monitor) return monitor.nombre;
-  return cargado ? "No conectado" : monitorId;
+  if (monitorId === MONITOR_PRINCIPAL) return "principal";
+  if (monitores.some((m) => m.id === monitorId) || !cargado) return idCorto(monitorId);
+  return "no conectado";
+}
+
+/**
+ * Texto de un monitor en el selector del editor:
+ * `\\.\DISPLAY1 · Principal (AOC 24G2)`; sin paréntesis si no hay modelo.
+ */
+export function etiquetaMonitor(monitor: Monitor): string {
+  const rol = monitor.principal ? "Principal" : "Secundario";
+  return monitor.modelo ? `${monitor.id} · ${rol} (${monitor.modelo})` : `${monitor.id} · ${rol}`;
 }
 
 /** Nombre del archivo de una ruta de Windows: `C:\Juegos\demo.exe` → `demo.exe`. */

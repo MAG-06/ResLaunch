@@ -1,13 +1,11 @@
-.encabezado {
+.biblioteca {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
+  flex-direction: column;
+  gap: var(--e-lg);
 }
 
-.encabezado h2 {
-  margin: 0;
+.biblioteca .titulo-seccion > button {
+  flex: none;
 }
 
 .juegos {
@@ -16,89 +14,68 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-/* El interruptor de la lluvia va en minúsculas, como un comando. */
-.boton-lluvia {
-  padding: 0.2em 0.6em;
-  font-size: 0.85em;
-  font-weight: 400;
-  text-transform: none;
-  border-color: var(--borde);
-  color: var(--texto-apagado);
-}
-
-.boton-lluvia[aria-pressed="true"] {
-  color: var(--acento);
+  gap: var(--e-md);
 }
 
 /* ---------- Biblioteca vacía ---------- */
 
 .vacia {
-  position: relative;
-  min-height: 340px;
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  border: 1px solid var(--borde-tarjeta);
-  border-radius: var(--radio-grande);
-  background-color: var(--fondo);
+  padding: var(--e-seccion) 0;
 }
 
-/* Oscurece el centro para que el texto se lea sobre la lluvia. */
-.vacia-velo {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(
-    ellipse at center,
-    rgba(0, 0, 0, 0.95) 0%,
-    rgba(0, 0, 0, 0.85) 35%,
-    rgba(0, 0, 0, 0.2) 75%,
-    rgba(0, 0, 0, 0) 100%
-  );
-}
-
-.vacia-contenido {
-  position: relative;
-  max-width: 420px;
-  padding: 24px;
+.vacia-caja {
+  width: 100%;
+  max-width: 448px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--e-lg);
+  padding: var(--e-xl);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
   text-align: center;
-}
-
-.vacia-contenido p {
-  margin: 0 0 8px;
+  background-color: var(--superficie);
 }
 
 .vacia-linea {
-  color: var(--acento);
-}
-
-.vacia-titulo {
-  font-size: 1.2em;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--texto);
-}
-
-.vacia-contenido button {
-  margin-top: 12px;
+  color: var(--acento-suave);
 }
 
 .cursor {
-  animation: parpadeo 1s steps(1) infinite;
+  font-weight: 700;
+  color: var(--acento);
+  animation: parpadeo 1s steps(1, end) infinite;
 }
 
 @keyframes parpadeo {
-  50% {
+  50%,
+  100% {
     opacity: 0;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cursor {
-    animation: none;
+.vacia-titulo {
+  font: var(--tipo-titulo);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--texto);
+}
+
+.vacia-texto {
+  color: var(--texto-apagado);
+  text-wrap: pretty;
+}
+
+.vacia-boton {
+  padding-inline: var(--e-lg);
+}
+
+@media (max-width: 600px) {
+  .biblioteca {
+    gap: var(--e-md);
   }
 }

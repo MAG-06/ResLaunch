@@ -6,12 +6,15 @@ use super::Modo;
 ///
 /// `id` es el `DeviceName` de Windows (p. ej. `\\.\DISPLAY1`) y `nombre`
 /// es "Pantalla N" según la posición en la lista (ver [`numerar_monitores`]).
+/// `modelo` es el nombre amigable del monitor según el EDID (p. ej.
+/// "AOC 24G2"), o `None` si Windows no lo da; se serializa como `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Monitor {
     pub id: String,
     pub nombre: String,
     pub principal: bool,
     pub modo_actual: Modo,
+    pub modelo: Option<String>,
 }
 
 /// Ordena y nombra los monitores según el contrato con el front: el principal va
@@ -38,6 +41,7 @@ mod tests {
             nombre: String::new(),
             principal,
             modo_actual: Modo::new(1920, 1080, 60),
+            modelo: None,
         }
     }
 
@@ -48,6 +52,7 @@ mod tests {
             nombre: "Pantalla 1".to_string(),
             principal: true,
             modo_actual: Modo::new(1920, 1080, 60),
+            modelo: Some("AOC 24G2".to_string()),
         };
         let json = serde_json::to_value(&monitor).unwrap();
         assert_eq!(
@@ -56,9 +61,28 @@ mod tests {
                 "id": r"\\.\DISPLAY1",
                 "nombre": "Pantalla 1",
                 "principal": true,
-                "modo_actual": { "ancho": 1920, "alto": 1080, "hz": 60 }
+                "modo_actual": { "ancho": 1920, "alto": 1080, "hz": 60 },
+                "modelo": "AOC 24G2"
             })
         );
+    }
+
+    #[test]
+    fn sin_modelo_serializa_null_y_no_lo_omite() {
+        let json = serde_json::to_value(monitor(r"\\.\DISPLAY2", false)).unwrap();
+        let objeto = json.as_object().unwrap();
+        assert!(objeto.contains_key("modelo"));
+        assert_eq!(objeto["modelo"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn numerar_conserva_el_modelo() {
+        let mut con_modelo = monitor(r"\\.\DISPLAY3", false);
+        con_modelo.modelo = Some("LG TV".to_string());
+        let lista = numerar_monitores(vec![con_modelo, monitor(r"\\.\DISPLAY1", true)]);
+        assert_eq!(lista[0].modelo, None);
+        assert_eq!(lista[1].id, r"\\.\DISPLAY3");
+        assert_eq!(lista[1].modelo.as_deref(), Some("LG TV"));
     }
 
     #[test]

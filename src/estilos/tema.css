@@ -1,37 +1,87 @@
-/* Tema "terminal": rojo sobre negro. Solo variables; los estilos van en base.css
-   y en el .css de cada componente. Contraste sobre el negro (mínimo 4.5:1 para
-   texto): texto 14.2, acento suave 7.6, aviso 8.7, acento 5.7, apagado 4.9. */
+/* Tema "terminal": rojo sobre negro. Solo la letra y las variables; los estilos
+   van en base.css y en el .css de cada componente. Contraste sobre el negro
+   (mínimo 4.5:1 para texto): texto 14.2, acento suave 7.6, aviso 8.7,
+   acento 5.7, apagado 4.9. */
+
+/* JetBrains Mono, solo el archivo latino (variable: de ahí salen 400, 500 y 700).
+   `block`: el archivo sale del propio programa y carga al instante; así el texto
+   aparece una sola vez con su letra, sin saltar desde la de respaldo. Lo que no
+   está en este rango (✕, ●, →, katakana) sale de la letra de respaldo. */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: block;
+  src: url("../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2")
+    format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
 
 :root {
+  /* ---------- Colores ---------- */
   --fondo: #000000;
+  /* Tarjetas, barra, formulario, modal, botones secundarios. */
   --superficie: #0a0000;
+  /* Barra activa y tarjeta en curso. */
+  --superficie-alta: #140303;
+  /* Recuadro de error, chips, DETENER. */
+  --superficie-peligro: #1a0404;
 
   --acento: #ff2e2e;
-  /* Borrar y errores. */
+  /* Títulos, etiquetas, errores. */
   --acento-suave: #ff6b6b;
+  /* Texto sobre rojo o ámbar. */
+  --en-acento: #000000;
 
   --texto: #d4d4d4;
   --texto-apagado: #7a7a7a;
 
+  --borde-sutil: #2a0808;
+  --borde: #4a1010;
   /* Inputs y selects (3:1 sobre negro, lo mínimo para el borde de un control). */
   --borde-control: #a33030;
-  /* Portadas y cajas. */
-  --borde: #4a1010;
-  /* Tarjetas. */
-  --borde-tarjeta: #2a0808;
 
   --aviso: #c9a227;
 
-  --deshabilitado: #555555;
-  --borde-deshabilitado: #333333;
+  /* Solo en elementos activos: barra con sesión, tarjeta en curso, modal. */
+  --brillo: 0 0 14px rgba(255, 46, 46, 0.28);
+  --anillo: 0 0 0 2px var(--acento);
+  --anillo-aviso: 0 0 0 2px var(--aviso);
 
-  --brillo: 0 0 10px rgba(255, 46, 46, 0.6);
-  --brillo-texto: 0 0 10px rgba(255, 46, 46, 0.6);
+  /* ---------- Letra ---------- */
+  --letra: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
 
-  --letra: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --tipo-display: 700 28px / 34px var(--letra);
+  --tipo-display-angosto: 700 22px / 28px var(--letra);
+  --tipo-titulo: 700 18px / 24px var(--letra);
+  --tipo-titulo-chico: 700 15px / 22px var(--letra);
+  --tipo-cuerpo: 400 13px / 20px var(--letra);
+  --tipo-etiqueta: 700 12px / 16px var(--letra);
+  --tipo-etiqueta-chica: 500 11px / 16px var(--letra);
 
+  --espaciado-display: 1.5px;
+  --espaciado-display-angosto: 1px;
+  --espaciado-titulo: 1px;
+  --espaciado-titulo-chico: 0.4px;
+  --espaciado-etiqueta: 1px;
+  --espaciado-etiqueta-chica: 0.6px;
+
+  /* ---------- Medidas ---------- */
+  --e-xs: 4px;
+  --e-sm: 8px;
+  --e-md: 12px;
+  --e-lg: 16px;
+  --e-xl: 24px;
+  --e-seccion: 32px;
+
+  --radio-sm: 2px;
   --radio: 4px;
-  --radio-grande: 6px;
+
+  /* ---------- Movimiento ---------- */
+  --t-estado: 100ms ease-out;
+  --t-entrada: 150ms cubic-bezier(0.2, 0, 0, 1);
 
   color-scheme: dark;
 }

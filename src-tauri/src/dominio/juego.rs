@@ -254,6 +254,7 @@ mod tests {
             nombre: String::new(),
             principal,
             modo_actual: Modo::new(1920, 1080, 60),
+            modelo: None,
         }
     }
 
