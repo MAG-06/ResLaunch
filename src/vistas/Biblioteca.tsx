@@ -10,6 +10,8 @@ import { useSesion } from "../hooks/useSesion";
 import { nombreMonitorPerfil } from "../modelo/modos";
 import { CODIGOS, type ErrorApp, type Juego } from "../modelo/tipos";
 
+const PISTA_RESTAURAR = "Primero dale Restaurar arriba.";
+
 interface Props {
   juegos: EstadoJuegos;
   onAgregar: () => void;
@@ -30,6 +32,8 @@ export function Biblioteca({ juegos, onAgregar, onEditar }: Props) {
   const sesionActiva = sesion.sesion?.activa === true;
   const juegoActivo = sesionActiva ? (sesion.sesion?.juego_id ?? null) : null;
   const listaDanada = juegos.error?.codigo === CODIGOS.DATOS_INVALIDOS;
+  // Con los datos de la sesión dañados, primero hay que restaurar.
+  const { sesionIlegible } = sesion;
 
   // Si el juego a borrar pasa a estar en uso con la pregunta abierta, se cierra.
   useEffect(() => {
@@ -75,7 +79,8 @@ export function Biblioteca({ juegos, onAgregar, onEditar }: Props) {
                 !cargandoMonitores,
               )}
               enUso={enUso}
-              jugarDeshabilitado={ocupado || sesionActiva}
+              jugarDeshabilitado={ocupado || sesionActiva || sesionIlegible}
+              pistaJugar={sesionIlegible ? PISTA_RESTAURAR : null}
               editarDeshabilitado={ocupado || borrando || enUso}
               onJugar={() => void sesion.jugar(j.id)}
               onEditar={() => onEditar(j)}

@@ -10,6 +10,8 @@ interface Props {
   /** Es el juego de la sesión activa. */
   enUso: boolean;
   jugarDeshabilitado: boolean;
+  /** Por qué no se puede jugar ahora (se muestra en la tarjeta). */
+  pistaJugar: string | null;
   editarDeshabilitado: boolean;
   onJugar: () => void;
   onEditar: () => void;
@@ -26,6 +28,7 @@ export function TarjetaJuego({
   nombreMonitor,
   enUso,
   jugarDeshabilitado,
+  pistaJugar,
   editarDeshabilitado,
   onJugar,
   onEditar,
@@ -42,6 +45,7 @@ export function TarjetaJuego({
         <span className="nota">
           {formatearPerfil(juego.perfil)} · {nombreMonitor}
         </span>
+        {pistaJugar && <span className="nota">{pistaJugar}</span>}
       </div>
       <div className="botones-juego">
         <button type="button" onClick={onJugar} disabled={jugarDeshabilitado}>

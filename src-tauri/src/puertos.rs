@@ -1,7 +1,9 @@
 //! Puertos: lo que los casos de uso necesitan del mundo exterior.
 //! Los adaptadores (WinAPI, JSON, Tauri, simulado) los implementan.
 
-use crate::dominio::{ErrorApp, Evento, Juego, Modo, Monitor, Sesion};
+use std::sync::mpsc::SyncSender;
+
+use crate::dominio::{ErrorApp, Evento, Juego, LecturaSesion, Modo, Monitor, Sesion};
 
 /// Acceso a las pantallas del sistema.
 ///
@@ -36,8 +38,25 @@ pub trait Pantalla {
 
 /// Dónde se guarda la sesión activa (en la app real, `sesion.json`).
 pub trait RepoSesion {
-    /// `Ok(None)` si no hay sesión guardada. Error: `DATOS_INVALIDOS`.
-    fn leer(&self) -> Result<Option<Sesion>, ErrorApp>;
+    /// Qué hay guardado: nada, una sesión o algo dañado (JSON roto, otra
+    /// forma o una sesión activa sin `monitor_id` o sin `modo_original`).
+    /// Error: `DATOS_INVALIDOS` si no se puede ni abrir (eso no es "dañado").
+    fn revisar(&self) -> Result<LecturaSesion, ErrorApp>;
+
+    /// `Ok(None)` si no hay sesión guardada. Error: `DATOS_INVALIDOS` (dañado
+    /// o no se puede abrir).
+    fn leer(&self) -> Result<Option<Sesion>, ErrorApp> {
+        match self.revisar()? {
+            LecturaSesion::Nada => Ok(None),
+            LecturaSesion::Sesion(sesion) => Ok(Some(sesion)),
+            LecturaSesion::Danada => Err(ErrorApp::datos_invalidos()),
+        }
+    }
+
+    /// Guarda una copia de lo dañado (`.dañado`, solo si no existe o es
+    /// distinta) y lo borra. Si la copia falla, se borra igual (queda en el
+    /// registro técnico). Si no hay nada, no es error. Error: `FALLO_GUARDAR`.
+    fn apartar_danado(&self) -> Result<(), ErrorApp>;
 
     /// Guarda (reemplaza) la sesión. Errores: `FALLO_GUARDAR`, o
     /// `DATOS_INVALIDOS` si lo guardado está dañado (no se sobrescribe).
@@ -45,6 +64,18 @@ pub trait RepoSesion {
 
     /// Borra la sesión. Si no había, no es error. Error: `FALLO_GUARDAR`.
     fn borrar(&self) -> Result<(), ErrorApp>;
+}
+
+/// Atajo de teclado global de emergencia (`Ctrl+Alt+Shift+R`).
+pub trait Atajo {
+    /// Registra la combinación; en cada pulsación manda `()` por `aviso` sin
+    /// bloquear (si ya hay una pendiente, se descarta). Devuelve si quedó
+    /// registrada (`false` si otra app la usa: la app sigue sin atajo). No
+    /// falla; el detalle va al registro técnico.
+    fn iniciar(&self, aviso: SyncSender<()>) -> bool;
+
+    /// Quita el atajo y para su hilo. Sin atajo, no hace nada. No falla.
+    fn detener(&self);
 }
 
 /// Avisos al frontend. No falla: si no se puede emitir, el adaptador lo

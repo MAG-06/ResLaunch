@@ -94,6 +94,8 @@ export function EditorJuego({ juego, guardar, onSalir }: Props) {
   const sesionActiva = sesion.sesion?.activa === true;
   const sesionDeJuego = sesionActiva && sesion.sesion?.juego_id !== null;
   const sesionDeAplicar = sesionActiva && !sesionDeJuego;
+  // Con los datos de la sesión dañados, primero hay que restaurar.
+  const { sesionIlegible } = sesion;
   const esElActual = mismoModo(seleccionado, monitor?.modo_actual);
   const falta1440 = conectado && !cargando && modos.length > 0 && modosObjetivo(modos).length === 0;
 
@@ -107,7 +109,7 @@ export function EditorJuego({ juego, guardar, onSalir }: Props) {
 
   const errores = validarBorrador(b);
   const puedeProbar =
-    !ocupado && !sesionActiva && !guardando && conectado && !cargando && seleccionado !== null && !esElActual;
+    !ocupado && !sesionActiva && !sesionIlegible && !guardando && conectado && !cargando && seleccionado !== null && !esElActual;
 
   async function alBuscar() {
     const r = await exe.buscar();
@@ -287,7 +289,8 @@ export function EditorJuego({ juego, guardar, onSalir }: Props) {
           {sesionDeJuego && (
             <span className="nota">No se puede probar mientras hay un juego en curso.</span>
           )}
-          {!sesionActiva && conectado && esElActual && (
+          {sesionIlegible && <span className="nota">Primero dale Restaurar arriba.</span>}
+          {!sesionActiva && !sesionIlegible && conectado && esElActual && (
             <span className="nota">Ese modo ya está puesto.</span>
           )}
         </div>

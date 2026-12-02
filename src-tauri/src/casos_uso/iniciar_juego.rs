@@ -8,12 +8,17 @@
 //! 5. `sesion-iniciada`, responde y la vigilancia sigue en otro hilo;
 //! 6. espera `proceso_vigilar` (120 s / 2 s): si no aparece → restaura,
 //!    `error PROCESO_NO_DETECTADO` y `modo-restaurado "error"`; si aparece
-//!    → `juego-detectado`;
-//! 7. cuando muere (relanzamiento: se busca por nombre ahora y otra vez tras `gracia`)
-//!    → `juego-cerrado` → restaura → `modo-restaurado "juego_cerrado"`.
+//!    → anota el `pid` en la sesión y `juego-detectado`;
+//! 7. cuando muere (relanzamiento: se busca por nombre ahora y otra vez tras
+//!    `gracia`; si aparece con otro pid, se anota) → `juego-cerrado` →
+//!    restaura → `modo-restaurado "juego_cerrado"`.
 //!
-//! `detener()`: restaura con [`TerminarSesion`], corta la vigilancia y emite
-//! `modo-restaurado "detener"`. No cierra el juego. Sin sesión, nada.
+//! Si al restaurar los datos de la sesión estaban dañados, el motivo es
+//! `"sesion_danada"` (salida de emergencia de [`TerminarSesion`]).
+//!
+//! `detener()`: [`Restaurar`] con [`Origen::Detener`]: restaura, corta la
+//! vigilancia y emite `modo-restaurado "detener"`. No cierra el juego. Sin
+//! sesión, nada.
 //!
 //! El hilo solo restaura o emite con el turno tomado y si su ficha sigue
 //! vigente: así ni una vigilancia vieja termina una sesión nueva, ni
@@ -23,7 +28,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::{AplicarModo, ControlSesion, Ficha, TerminarSesion};
+use super::{AplicarModo, ControlSesion, Ficha, Origen, Restaurar, TerminarSesion};
 use crate::dominio::{
     ErrorApp, Evento, JuegoCerrado, JuegoDetectado, Motivo, Sesion, SesionIniciada,
 };
@@ -84,6 +89,7 @@ pub struct IniciarJuego {
     notificador: Arc<dyn Notificador + Send + Sync>,
     aplicar: AplicarModo,
     terminar: Arc<TerminarSesion>,
+    restaurar: Restaurar,
     control: Arc<ControlSesion>,
     tiempos: TiemposVigilancia,
 }
@@ -105,6 +111,12 @@ impl IniciarJuego {
         Self {
             aplicar: AplicarModo::new(pantalla.clone(), repo.clone()),
             terminar: Arc::new(TerminarSesion::new(pantalla.clone(), repo.clone())),
+            restaurar: Restaurar::new(
+                pantalla.clone(),
+                repo.clone(),
+                notificador.clone(),
+                control.clone(),
+            ),
             pantalla,
             repo,
             juegos,
@@ -176,6 +188,7 @@ impl IniciarJuego {
                 juego_id: juego.id.clone(),
                 proceso: juego.proceso_a_vigilar(),
                 ficha,
+                repo: self.repo.clone(),
                 vigilante: self.vigilante.clone(),
                 notificador: self.notificador.clone(),
                 terminar: self.terminar.clone(),
@@ -189,15 +202,7 @@ impl IniciarJuego {
     /// `detener()`: siempre devuelve la sesión inactiva. Si restaurar falla
     /// (`FALLO_RESTAURAR`), la vigilancia sigue para que pueda terminar sola.
     pub fn detener(&self) -> Result<Sesion, ErrorApp> {
-        self.control.con_turno(|turno| {
-            let modo = self.terminar.terminar()?;
-            turno.cortar_vigilancia();
-            if let Some(modo) = modo {
-                self.notificador
-                    .emitir(Evento::modo_restaurado(Motivo::Detener, modo));
-            }
-            Ok(Sesion::inactiva())
-        })
+        self.restaurar.ejecutar(Origen::Detener)
     }
 }
 
@@ -206,6 +211,7 @@ struct Vigilancia {
     juego_id: String,
     proceso: String,
     ficha: Ficha,
+    repo: Arc<dyn RepoSesion + Send + Sync>,
     vigilante: Arc<dyn Vigilante + Send + Sync>,
     notificador: Arc<dyn Notificador + Send + Sync>,
     terminar: Arc<TerminarSesion>,
@@ -229,6 +235,7 @@ impl Vigilancia {
             return;
         };
         let vigente = self.si_vigente(|| {
+            self.anotar_pid(pid);
             self.notificador
                 .emitir(Evento::JuegoDetectado(JuegoDetectado {
                     juego_id: self.juego_id.clone(),
@@ -254,6 +261,7 @@ impl Vigilancia {
             if let Some(otro) = self.vigilante.buscar(&self.proceso) {
                 registrar!("[vigilancia] «{}» se relanzó: {pid} → {otro}", self.proceso);
                 pid = otro;
+                self.si_vigente(|| self.anotar_pid(pid));
                 continue;
             }
             if self.ficha.esperar(self.tiempos.gracia) {
@@ -269,6 +277,7 @@ impl Vigilancia {
                     self.proceso
                 );
                 pid = otro;
+                self.si_vigente(|| self.anotar_pid(pid));
                 continue;
             }
             break;
@@ -313,6 +322,27 @@ impl Vigilancia {
         None
     }
 
+    /// Escribe `pid` en la sesión de este juego (escritura atómica del
+    /// repo). Va con el turno tomado. Si no se puede, solo queda en el
+    /// registro: la vigilancia y el juego siguen.
+    fn anotar_pid(&self, pid: u32) {
+        match self.repo.leer() {
+            Ok(Some(mut sesion))
+                if sesion.activa && sesion.juego_id.as_deref() == Some(self.juego_id.as_str()) =>
+            {
+                sesion.pid = Some(pid);
+                if let Err(error) = self.repo.guardar(&sesion) {
+                    registrar!("[vigilancia] no se pudo anotar el pid {pid}: {error}");
+                }
+            }
+            Ok(_) => registrar!(
+                "[vigilancia] no hay sesión de «{}» para anotar el pid {pid}",
+                self.juego_id
+            ),
+            Err(error) => registrar!("[vigilancia] no se pudo anotar el pid {pid}: {error}"),
+        }
+    }
+
     fn ficha_cortada(&self) -> bool {
         !self
             .control
@@ -343,9 +373,15 @@ impl Vigilancia {
                     .emitir(Evento::Error(ErrorApp::proceso_no_detectado()));
             }
             match resultado {
-                Ok(Some(modo)) => self
-                    .notificador
-                    .emitir(Evento::modo_restaurado(motivo, modo)),
+                Ok(Some(fin)) => {
+                    let motivo = if fin.por_danado {
+                        Motivo::SesionDanada
+                    } else {
+                        motivo
+                    };
+                    self.notificador
+                        .emitir(Evento::modo_restaurado(motivo, fin.modo));
+                }
                 Ok(None) => {}
                 Err(error) => {
                     registrar!("[vigilancia] no se pudo restaurar: {error}");
@@ -559,6 +595,135 @@ mod tests {
         assert_eq!(e.pantalla.llamadas(), SIN_LLAMADAS);
         assert!(e.lanzador.lanzados().is_empty());
         assert!(e.notificador.eventos().is_empty());
+    }
+
+    #[test]
+    fn sesion_danada_o_activa_incompleta_da_datos_invalidos_no_sesion_activa() {
+        for forma in 0..2 {
+            let e = entorno(rapido());
+            if forma == 0 {
+                e.repo.forzar_danado(true);
+            } else {
+                let mut incompleta = Sesion::nueva(
+                    PantallaSimulada::ID_PRINCIPAL,
+                    ORIGINAL,
+                    PERFIL,
+                    "2026-11-28T14:05:00Z".into(),
+                );
+                incompleta.monitor_id = None;
+                e.repo.guardar(&incompleta).unwrap();
+            }
+
+            let error = e.caso.ejecutar(DEMO).unwrap_err();
+
+            assert!(
+                error.es(ErrorApp::DATOS_INVALIDOS),
+                "forma {forma}: {error}"
+            );
+            assert_eq!(e.pantalla.llamadas(), SIN_LLAMADAS);
+            assert!(e.lanzador.lanzados().is_empty());
+            assert!(e.notificador.eventos().is_empty());
+        }
+    }
+
+    // ---------- pid ----------
+
+    /// Espera hasta que la sesión guardada tenga ese `pid`.
+    fn esperar_pid(e: &Entorno, pid: u32) -> bool {
+        let limite = Instant::now() + TOPE;
+        while Instant::now() < limite {
+            if e.repo.leer().ok().flatten().and_then(|s| s.pid) == Some(pid) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        false
+    }
+
+    #[test]
+    fn el_pid_es_null_al_lanzar_y_se_anota_al_detectar() {
+        let e = entorno(lento());
+        e.vigilante.pausar();
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, None)]);
+        let (sesion, hilo) = e.caso.ejecutar(DEMO).unwrap();
+
+        assert_eq!(sesion.pid, None);
+        assert_eq!(e.repo.leer().unwrap().unwrap().pid, None);
+
+        e.vigilante.reanudar();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2));
+        let guardada = e.repo.leer().unwrap().unwrap();
+        assert_eq!(guardada.pid, Some(100));
+        assert_eq!(guardada.juego_id.as_deref(), Some(DEMO));
+        assert_eq!(guardada.modo_aplicado, Some(PERFIL));
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn el_pid_se_actualiza_al_relanzar() {
+        let e = entorno(lento());
+        // 1: buscar 100 · 2: vivo · 3: muerto · 4: buscar 200 · luego vivo siempre.
+        e.vigilante.programar(
+            PROCESO,
+            vec![Vida::new(100, 1, Some(3)), Vida::new(200, 3, None)],
+        );
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+
+        assert!(esperar_pid(&e, 200), "se anotó el pid nuevo");
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "juego-detectado"],
+            "sin evento nuevo al relanzar"
+        );
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn si_no_se_puede_anotar_el_pid_la_vigilancia_sigue() {
+        let e = entorno(rapido());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, Some(4))]);
+        e.vigilante.pausar();
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        e.repo.forzar_fallo_guardar(true);
+        e.vigilante.reanudar();
+        hilo.join().unwrap();
+
+        let nombres = e.notificador.nombres();
+        assert_eq!(
+            nombres[..3],
+            ["sesion-iniciada", "juego-detectado", "juego-cerrado"]
+        );
+    }
+
+    #[test]
+    fn si_la_sesion_se_dana_durante_el_juego_al_cerrarse_emite_sesion_danada() {
+        let e = entorno(rapido());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, Some(6))]);
+        e.vigilante.pausar();
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.vigilante.esperar_bloqueados(1, TOPE));
+        e.repo.forzar_danado(true);
+        e.vigilante.reanudar();
+        hilo.join().unwrap();
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                detectado(100),
+                cerrado(),
+                restaurado(Motivo::SesionDanada)
+            ]
+        );
+        assert_eq!(e.repo.apartados(), 1);
+        assert_eq!(e.repo.leer().unwrap(), None);
     }
 
     #[test]
