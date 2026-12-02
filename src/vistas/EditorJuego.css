@@ -1,32 +1,42 @@
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-xl);
+}
+
+/* El formulario es la caja. */
 .formulario {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--e-xl);
+  padding: var(--e-xl);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background-color: var(--superficie);
 }
 
-/* Portada a la izquierda, campos a la derecha. */
+/* Portada a la izquierda (220 px), nombre y programa a la derecha. */
 .editor-arriba {
-  display: flex;
-  align-items: flex-start;
-  gap: 20px;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--e-xl);
 }
 
 .editor-portada {
-  flex: none;
   width: 220px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--e-sm);
 }
 
 .portada-pendiente {
   overflow-wrap: anywhere;
-  color: var(--texto);
 }
 
 .fila-botones {
   display: flex;
-  gap: 6px;
+  gap: var(--e-sm);
 }
 
 .fila-botones button {
@@ -34,69 +44,114 @@
 }
 
 .editor-campos {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--e-lg);
 }
 
-/* Monitor y modo, uno al lado del otro debajo. */
-.editor-abajo {
+/* Argumentos y proceso; monitor y modo. */
+.editor-dos {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--e-lg);
+}
+
+.editor-perfil {
+  padding-top: var(--e-md);
+  border-top: 1px solid var(--borde-sutil);
 }
 
 .campo-form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--e-xs);
   min-width: 0;
-}
-
-.campo-form > span:first-child,
-.campo-form > label {
-  font-size: 0.85em;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--texto-apagado);
-}
-
-.campo-form .error,
-.campo-form .aviso,
-.campo-form .nota {
-  margin: 0;
 }
 
 .fila-campo {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: var(--e-sm);
 }
 
 .fila-campo input {
   flex: 1;
-  min-width: 0;
 }
 
-.editor-acciones {
+.fila-campo button {
+  flex: none;
+}
+
+/* PROBAR PERFIL a la izquierda; CANCELAR y GUARDAR a la derecha. */
+.editor-pie {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-sm);
+  padding-top: var(--e-md);
+  border-top: 1px solid var(--borde-sutil);
+}
+
+.editor-botones {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e-md);
+}
+
+.editor-guardar {
+  display: flex;
+  align-items: center;
   justify-content: flex-end;
-  margin-top: 4px;
+  gap: var(--e-sm);
 }
 
-/* Ventana angosta: la portada arriba y todo en una columna. */
+.boton-guardar {
+  padding-inline: var(--e-lg);
+}
+
+/* Ventana angosta: todo en una columna. */
 @media (max-width: 600px) {
-  .editor-arriba {
+  .editor {
+    gap: var(--e-lg);
+  }
+
+  .formulario {
+    padding: var(--e-lg);
+    gap: var(--e-lg);
+  }
+
+  .editor-arriba,
+  .editor-dos {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--e-lg);
+  }
+
+  .editor-perfil {
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .fila-campo {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .fila-campo input {
+    width: 100%;
+  }
+
+  .editor-botones {
     flex-direction: column;
     align-items: stretch;
+    gap: var(--e-sm);
   }
 
-  .editor-portada {
-    align-self: center;
+  .editor-guardar button {
+    flex: 1;
   }
 
-  .editor-abajo {
-    grid-template-columns: 1fr;
+  .boton-guardar {
+    padding-inline: var(--e-md);
   }
 }

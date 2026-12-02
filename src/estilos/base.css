@@ -1,4 +1,4 @@
-/* Estilos generales: página, títulos, botones, campos y mensajes. */
+/* Estilos generales: página, marco, títulos, botones, campos y mensajes. */
 
 *,
 *::before,
@@ -7,9 +7,7 @@
 }
 
 :root {
-  font-family: var(--letra);
-  font-size: 15px;
-  line-height: 1.5;
+  font: var(--tipo-cuerpo);
   color: var(--texto);
   background-color: var(--fondo);
 
@@ -24,85 +22,149 @@ body {
   background-color: var(--fondo);
 }
 
+/* Contenido, por encima de la lluvia. El margen de abajo deja lugar al botón
+   de la lluvia (fijo abajo a la derecha). */
 .app {
+  position: relative;
+  z-index: 10;
   max-width: 760px;
+  min-height: 100vh;
   margin: 0 auto;
-  padding: 20px 16px 32px;
+  padding: var(--e-xl) var(--e-lg) 56px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--e-xl);
 }
 
-h1 {
+h1,
+h2,
+h3,
+p {
   margin: 0;
-  font-size: 1.5em;
-  font-weight: 700;
-  letter-spacing: 0.2em;
-  color: var(--acento);
-  text-shadow: var(--brillo-texto);
 }
 
-h2 {
-  margin: 0 0 12px;
-  font-size: 1em;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--acento);
+/* Título de una sección ("// JUEGOS", "EDITAR «…»"), suelto sobre la lluvia. */
+.titulo-seccion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e-md);
 }
 
-code {
-  font-family: inherit;
-  color: var(--texto);
+.titulo-seccion h2 {
+  min-width: 0;
+  padding: 0 var(--e-xs);
+  font: var(--tipo-titulo);
+  letter-spacing: var(--espaciado-titulo);
+  text-transform: uppercase;
+  color: var(--acento-suave);
+  background-color: var(--fondo);
+  overflow-wrap: anywhere;
 }
 
-/* Caja común (barra, biblioteca, editor). */
-.tarjeta {
-  padding: 16px;
-  border: 1px solid var(--borde-tarjeta);
-  border-radius: var(--radio-grande);
-  background-color: var(--superficie);
+.titulo-extra {
+  flex: none;
+  padding: 0 var(--e-xs);
+  font: var(--tipo-etiqueta-chica);
+  letter-spacing: var(--espaciado-etiqueta-chica);
+  text-transform: uppercase;
+  color: var(--texto-apagado);
+  background-color: var(--fondo);
+}
+
+/* Etiqueta de un campo ("NOMBRE", "PORTADA"). */
+.etiqueta {
+  font: var(--tipo-etiqueta);
+  letter-spacing: var(--espaciado-etiqueta);
+  text-transform: uppercase;
+  color: var(--acento-suave);
 }
 
 /* ---------- Botones ---------- */
 
+/* Por defecto: secundario. */
 button {
-  padding: 0.45em 0.9em;
-  border: 1px solid var(--acento);
-  border-radius: var(--radio);
-  font: inherit;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  padding: var(--e-sm) var(--e-md);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-sm);
+  font: var(--tipo-etiqueta);
+  letter-spacing: var(--espaciado-etiqueta);
   text-transform: uppercase;
-  color: var(--acento);
-  background-color: transparent;
+  color: var(--texto);
+  background-color: var(--superficie);
   cursor: pointer;
+  transition:
+    color var(--t-estado),
+    background-color var(--t-estado),
+    border-color var(--t-estado);
 }
 
 button:hover:enabled {
-  background-color: rgba(255, 46, 46, 0.1);
+  border-color: var(--acento);
+  color: var(--acento-suave);
 }
 
 .boton-principal {
-  color: var(--fondo);
+  border-color: var(--acento);
+  color: var(--en-acento);
   background-color: var(--acento);
 }
 
 .boton-principal:hover:enabled {
-  background-color: var(--acento-suave);
   border-color: var(--acento-suave);
+  color: var(--en-acento);
+  background-color: var(--acento-suave);
 }
 
-.boton-peligro {
-  border-color: var(--acento-suave);
+.boton-destructivo {
   color: var(--acento-suave);
 }
 
-button:disabled,
-.boton-principal:disabled,
-.boton-peligro:disabled {
-  color: var(--deshabilitado);
-  border-color: var(--borde-deshabilitado);
-  background-color: transparent;
+.boton-destructivo:hover:enabled {
+  border-color: var(--acento);
+  color: var(--acento);
+  background-color: var(--superficie-peligro);
+}
+
+/* [ DETENER ] y [ RESTAURAR ]. */
+.boton-detener {
+  border-color: var(--acento);
+  color: var(--acento);
+  background-color: var(--superficie-peligro);
+}
+
+.boton-detener:hover:enabled {
+  border-color: var(--acento);
+  color: var(--en-acento);
+  background-color: var(--acento);
+}
+
+/* PROBAR PERFIL. */
+.boton-aviso {
+  border-color: var(--aviso);
+  color: var(--aviso);
+}
+
+.boton-aviso:hover:enabled {
+  border-color: var(--aviso);
+  color: var(--en-acento);
+  background-color: var(--aviso);
+}
+
+.boton-aviso:focus-visible {
+  box-shadow: var(--anillo-aviso);
+}
+
+.boton-compacto {
+  padding: var(--e-xs) var(--e-md);
+  font: var(--tipo-etiqueta-chica);
+  letter-spacing: var(--espaciado-etiqueta-chica);
+}
+
+button:disabled {
+  border-color: var(--borde-sutil);
+  color: var(--texto-apagado);
+  background-color: var(--fondo);
   cursor: not-allowed;
 }
 
@@ -110,16 +172,28 @@ button:disabled,
 
 input[type="text"],
 select {
-  padding: 0.45em 0.7em;
+  width: 100%;
+  min-width: 0;
+  padding: var(--e-sm) var(--e-md);
   border: 1px solid var(--borde-control);
-  border-radius: var(--radio);
-  font: inherit;
+  border-radius: var(--radio-sm);
+  font: var(--tipo-cuerpo);
   color: var(--texto);
   background-color: var(--fondo);
+  transition: border-color var(--t-estado);
+}
+
+select {
+  font-variant-numeric: tabular-nums;
 }
 
 input[type="text"]::placeholder {
   color: var(--texto-apagado);
+}
+
+input[type="text"]:focus,
+select:focus {
+  border-color: var(--acento);
 }
 
 input[aria-invalid="true"] {
@@ -128,56 +202,106 @@ input[aria-invalid="true"] {
 
 input:disabled,
 select:disabled {
-  color: var(--deshabilitado);
-  border-color: var(--borde-deshabilitado);
+  color: var(--texto-apagado);
+  border-color: var(--borde-sutil);
   cursor: not-allowed;
 }
 
-/* Foco visible con teclado en todo lo que se puede usar. */
+/* Foco visible con teclado: anillo de 2 px pegado al borde. */
 :focus-visible {
-  outline: 1px solid var(--acento);
-  outline-offset: 2px;
-  box-shadow: var(--brillo);
+  outline: none;
+  box-shadow: var(--anillo);
 }
 
 /* ---------- Mensajes ---------- */
 
 .nota {
-  margin: 8px 0 0;
-  font-size: 0.9em;
-  color: var(--texto-apagado);
-}
-
-.ayuda {
-  font-size: 0.85em;
+  font: var(--tipo-etiqueta-chica);
+  letter-spacing: var(--espaciado-etiqueta-chica);
   color: var(--texto-apagado);
 }
 
 .aviso {
-  margin: 8px 0 0;
+  font: var(--tipo-etiqueta-chica);
+  letter-spacing: var(--espaciado-etiqueta-chica);
   color: var(--aviso);
 }
 
+/* Error dentro de un campo: solo texto. */
 .error {
-  margin: 8px 0 0;
   color: var(--acento-suave);
   overflow-wrap: anywhere;
 }
 
-.acciones {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+/* Error de una acción: recuadro. */
+.error-recuadro {
+  padding: var(--e-sm) var(--e-md);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-sm);
+  color: var(--acento-suave);
+  background-color: var(--superficie-peligro);
+  overflow-wrap: anywhere;
 }
 
-/* Etiqueta chica con borde (p. ej. el nombre del juego en la barra). */
+/* Etiqueta chica con borde (el juego en la barra, "● EN CURSO"). */
 .chip {
   display: inline-block;
-  padding: 0 8px;
-  border: 1px solid var(--borde);
-  border-radius: var(--radio);
-  font-size: 0.85em;
+  max-width: 100%;
+  padding: var(--e-xs) var(--e-sm);
+  border: 1px solid var(--acento);
+  border-radius: var(--radio-sm);
+  font: var(--tipo-etiqueta-chica);
+  letter-spacing: var(--espaciado-etiqueta-chica);
+  text-transform: uppercase;
   color: var(--texto);
-  overflow-wrap: anywhere;
+  background-color: var(--superficie-peligro);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Texto en una línea con "…". */
+.una-linea {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Variantes larga y corta de un texto (se elige con el ancho de la ventana). */
+.corto {
+  display: none;
+}
+
+/* ---------- Ventana angosta ---------- */
+
+@media (max-width: 600px) {
+  .app {
+    padding: var(--e-lg) var(--e-lg) 56px;
+    gap: var(--e-lg);
+  }
+
+  .largo {
+    display: none;
+  }
+
+  .corto {
+    display: inline;
+  }
+
+  .titulo-seccion {
+    gap: var(--e-sm);
+  }
+
+  .titulo-extra {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }

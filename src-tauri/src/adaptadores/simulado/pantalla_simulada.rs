@@ -5,7 +5,8 @@ use crate::dominio::{ErrorApp, Modo, Monitor, numerar_monitores};
 use crate::puertos::Pantalla;
 
 /// Pantalla falsa: un monitor principal `\\.\DISPLAY1` a 1920x1080@60
-/// (también es su modo del registro).
+/// (también es su modo del registro), con el modelo [`Self::MODELO_PRINCIPAL`].
+/// Los monitores que se agregan con `agregar_monitor` no tienen modelo.
 ///
 /// Su lista de modos viene a propósito desordenada y con un repetido, como
 /// la daría Windows. Para los tests se le pueden forzar fallos, quitar o
@@ -38,10 +39,12 @@ struct MonitorSimulado {
     modo_actual: Modo,
     modo_registro: Modo,
     modos: Vec<Modo>,
+    modelo: Option<String>,
 }
 
 impl PantallaSimulada {
     pub const ID_PRINCIPAL: &'static str = r"\\.\DISPLAY1";
+    pub const MODELO_PRINCIPAL: &'static str = "Monitor Simulado 24";
 
     pub fn new() -> Self {
         let modos = vec![
@@ -58,6 +61,7 @@ impl PantallaSimulada {
             modo_actual: Modo::new(1920, 1080, 60),
             modo_registro: Modo::new(1920, 1080, 60),
             modos,
+            modelo: Some(Self::MODELO_PRINCIPAL.to_string()),
         };
         Self {
             estado: Mutex::new(Estado {
@@ -104,7 +108,16 @@ impl PantallaSimulada {
             modo_actual,
             modo_registro: modo_actual,
             modos,
+            modelo: None,
         });
+    }
+
+    /// Cambia el modelo (el nombre del EDID) de un monitor.
+    pub fn poner_modelo(&self, id: &str, modelo: Option<&str>) {
+        let mut estado = bloquear(&self.estado);
+        if let Some(monitor) = estado.buscar(id) {
+            monitor.modelo = modelo.map(str::to_string);
+        }
     }
 
     /// Como desconectar el monitor.
@@ -152,6 +165,7 @@ impl Pantalla for PantallaSimulada {
                 nombre: String::new(),
                 principal: m.principal,
                 modo_actual: m.modo_actual,
+                modelo: m.modelo.clone(),
             })
             .collect();
         numerar_monitores(lista)
@@ -233,6 +247,28 @@ mod tests {
         assert!(monitores[0].principal);
         let modos = p.modos(ID).unwrap();
         assert!(modos.contains(&Modo::new(1440, 1080, 60)));
+    }
+
+    #[test]
+    fn el_principal_trae_modelo_y_el_agregado_null() {
+        let p = PantallaSimulada::new();
+        p.agregar_monitor(
+            r"\\.\DISPLAY2",
+            Modo::new(1280, 1024, 60),
+            vec![Modo::new(1280, 1024, 60)],
+        );
+        let monitores = p.monitores();
+        assert_eq!(
+            monitores[0].modelo.as_deref(),
+            Some(PantallaSimulada::MODELO_PRINCIPAL)
+        );
+        assert_eq!(monitores[1].modelo, None);
+
+        p.poner_modelo(r"\\.\DISPLAY2", Some("LG TV"));
+        p.poner_modelo(ID, None);
+        let monitores = p.monitores();
+        assert_eq!(monitores[0].modelo, None);
+        assert_eq!(monitores[1].modelo.as_deref(), Some("LG TV"));
     }
 
     #[test]

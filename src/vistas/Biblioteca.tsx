@@ -1,35 +1,46 @@
 // Lista de juegos con Jugar, Editar y Borrar. Solo usa hooks; nada de invoke ni listen.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Confirmacion } from "../componentes/Confirmacion";
-import { Lluvia } from "../componentes/Lluvia";
 import { MensajeError } from "../componentes/MensajeError";
-import { TarjetaJuego } from "../componentes/TarjetaJuego";
+import { TarjetaJuego, type EstadoTarjeta } from "../componentes/TarjetaJuego";
 import type { EstadoJuegos } from "../hooks/useJuegos";
-import { useLluvia } from "../hooks/useLluvia";
-import { useModos } from "../hooks/useModos";
-import { usePortadas } from "../hooks/usePortadas";
+import { usePortadas, type Miniaturas } from "../hooks/usePortadas";
 import { useSesion } from "../hooks/useSesion";
 import { nombreMonitorPerfil } from "../modelo/modos";
-import { CODIGOS, type ErrorApp, type Juego } from "../modelo/tipos";
+import { CODIGOS, type ErrorApp, type Juego, type Monitor } from "../modelo/tipos";
 
 import "./Biblioteca.css";
 
 const PISTA_RESTAURAR = "Primero dale RESTAURAR arriba.";
 
-interface Props {
-  juegos: EstadoJuegos;
-  onAgregar: () => void;
-  onEditar: (juego: Juego) => void;
+/** La de la tarjeta; `undefined` mientras se lee. */
+function portadaChica(m: Miniaturas | null | undefined): string | null | undefined {
+  return m === undefined ? undefined : (m?.chica ?? null);
 }
 
-export function Biblioteca({ juegos, onAgregar, onEditar }: Props) {
+interface Props {
+  juegos: EstadoJuegos;
+  /** Monitores conectados (para el texto del monitor de cada perfil). */
+  monitores: Monitor[];
+  monitoresCargados: boolean;
+  onAgregar: () => void;
+  onEditar: (juego: Juego) => void;
+  /** El mismo Detener de la barra (con su confirmación). */
+  onDetener: () => void;
+}
+
+export function Biblioteca({
+  juegos,
+  monitores,
+  monitoresCargados,
+  onAgregar,
+  onEditar,
+  onDetener,
+}: Props) {
   const sesion = useSesion();
-  // Solo la lista de monitores, para el nombre del monitor de cada perfil.
-  const { monitores, cargando: cargandoMonitores } = useModos(null);
   const portadas = usePortadas(juegos.juegos);
-  const lluvia = useLluvia();
 
   const [aBorrar, setABorrar] = useState<Juego | null>(null);
   const [borrando, setBorrando] = useState(false);
@@ -39,15 +50,25 @@ export function Biblioteca({ juegos, onAgregar, onEditar }: Props) {
   const ocupado = sesion.estado === "aplicando" || sesion.estado === "restaurando";
   const sesionActiva = sesion.sesion?.activa === true;
   const juegoActivo = sesionActiva ? (sesion.sesion?.juego_id ?? null) : null;
+  const detectado = sesion.juego?.detectado === true;
   const listaDanada = juegos.error?.codigo === CODIGOS.DATOS_INVALIDOS;
   // Con los datos de la sesión dañados, primero hay que restaurar.
-  const { sesionIlegible } = sesion;
+  const { sesionIlegible, errorJugar } = sesion;
   const vacia = !juegos.error && !juegos.cargando && juegos.juegos.length === 0;
+  // Con una sesión (o algo en curso) no se agrega, edita, borra ni juega otro.
+  const todoApagado = sesionActiva || ocupado;
 
   // Si el juego a borrar pasa a estar en uso con la pregunta abierta, se cierra.
   useEffect(() => {
-    if (aBorrar && aBorrar.id === juegoActivo) setABorrar(null);
-  }, [aBorrar, juegoActivo]);
+    if (aBorrar && (aBorrar.id === juegoActivo || todoApagado)) setABorrar(null);
+  }, [aBorrar, juegoActivo, todoApagado]);
+
+  const { jugar } = sesion;
+  const alJugar = useCallback((id: string) => void jugar(id), [jugar]);
+  const alBorrar = useCallback((juego: Juego) => {
+    setErrorBorrar(null);
+    setABorrar(juego);
+  }, []);
 
   async function alConfirmarBorrar() {
     const juego = aBorrar;
@@ -62,86 +83,77 @@ export function Biblioteca({ juegos, onAgregar, onEditar }: Props) {
     if (!r.ok) setErrorBorrar(r.error);
   }
 
+  function estadoDe(j: Juego): EstadoTarjeta {
+    if (j.id === juegoActivo) return detectado ? "en-curso" : "esperando";
+    return todoApagado ? "apagada" : "normal";
+  }
+
+  if (vacia) {
+    return (
+      <div className="vacia">
+        <div className="vacia-caja">
+          <p className="vacia-linea">
+            &gt; biblioteca vacía<span className="cursor">_</span>
+          </p>
+          <h2 className="vacia-titulo">SIN JUEGOS TODAVÍA</h2>
+          <p className="vacia-texto">
+            Agrega un juego y su perfil de pantalla para cambiar la resolución automáticamente al
+            iniciar.
+          </p>
+          <button
+            type="button"
+            className="boton-principal vacia-boton"
+            onClick={onAgregar}
+            disabled={todoApagado}
+          >
+            + AGREGAR JUEGO
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   function contenido() {
     if (juegos.error) {
       return <MensajeError codigo={juegos.error.codigo} mensaje={juegos.error.mensaje} alerta />;
     }
     if (juegos.cargando && juegos.juegos.length === 0) return <p className="nota">&gt; cargando…</p>;
-    if (vacia) {
-      return (
-        <div className="vacia">
-          <Lluvia activa={lluvia.encendida} />
-          <div className="vacia-velo" aria-hidden="true" />
-          <div className="vacia-contenido">
-            <p className="vacia-linea">
-              &gt; biblioteca vacía<span className="cursor">_</span>
-            </p>
-            <p className="vacia-titulo">SIN JUEGOS TODAVÍA</p>
-            <p className="nota">
-              Agrega un juego con su .exe y la resolución con la que quieres jugarlo.
-            </p>
-            <button type="button" className="boton-principal" onClick={onAgregar}>
-              + AGREGAR JUEGO
-            </button>
-          </div>
-        </div>
-      );
-    }
     return (
       <ul className="juegos">
-        {juegos.juegos.map((j) => {
-          const enUso = j.id === juegoActivo;
-          return (
-            <TarjetaJuego
-              key={j.id}
-              juego={j}
-              portada={portadas.get(j.id)}
-              nombreMonitor={nombreMonitorPerfil(
-                monitores,
-                j.perfil.monitor_id,
-                !cargandoMonitores,
-              )}
-              enUso={enUso}
-              jugarDeshabilitado={ocupado || sesionActiva || sesionIlegible}
-              pistaJugar={sesionIlegible ? PISTA_RESTAURAR : null}
-              editarDeshabilitado={ocupado || borrando || enUso}
-              onJugar={() => void sesion.jugar(j.id)}
-              onEditar={() => onEditar(j)}
-              onBorrar={() => {
-                setErrorBorrar(null);
-                setABorrar(j);
-              }}
-            />
-          );
-        })}
+        {juegos.juegos.map((j) => (
+          <TarjetaJuego
+            key={j.id}
+            juego={j}
+            portada={portadaChica(portadas.get(j.id))}
+            nombreMonitor={nombreMonitorPerfil(monitores, j.perfil.monitor_id, monitoresCargados)}
+            estado={estadoDe(j)}
+            jugarDeshabilitado={sesionIlegible || borrando}
+            pistaJugar={sesionIlegible ? PISTA_RESTAURAR : null}
+            editarDeshabilitado={borrando}
+            detenerDeshabilitado={ocupado}
+            error={errorJugar?.juegoId === j.id ? errorJugar.error : null}
+            onJugar={alJugar}
+            onEditar={onEditar}
+            onBorrar={alBorrar}
+            onDetener={onDetener}
+          />
+        ))}
       </ul>
     );
   }
 
   return (
-    <section className="tarjeta">
-      <div className="encabezado">
+    <section className="biblioteca">
+      <div className="titulo-seccion">
         <h2>{"// JUEGOS"}</h2>
-        {vacia ? (
-          <button
-            type="button"
-            className="boton-lluvia"
-            aria-pressed={lluvia.encendida}
-            disabled={lluvia.movimientoReducido}
-            title={
-              lluvia.movimientoReducido
-                ? "Apagada porque Windows pide reducir las animaciones."
-                : undefined
-            }
-            onClick={lluvia.alternar}
-          >
-            lluvia: {lluvia.encendida ? "ON" : "OFF"}
-          </button>
-        ) : (
-          <button type="button" onClick={onAgregar} disabled={listaDanada}>
-            + AGREGAR
-          </button>
-        )}
+        <button
+          type="button"
+          className="boton-principal"
+          onClick={onAgregar}
+          disabled={listaDanada || todoApagado}
+        >
+          + AGREGAR
+        </button>
       </div>
 
       {errorBorrar && (
@@ -154,8 +166,8 @@ export function Biblioteca({ juegos, onAgregar, onEditar }: Props) {
         abierta={aBorrar !== null}
         titulo={`¿Borrar «${aBorrar?.nombre ?? ""}»?`}
         mensaje="Solo se quita de ResLaunch (con su portada); el juego no se toca."
-        textoConfirmar="Borrar"
-        textoCancelar="Cancelar"
+        textoConfirmar="BORRAR"
+        textoCancelar="CANCELAR"
         onConfirmar={() => void alConfirmarBorrar()}
         onCancelar={() => setABorrar(null)}
       />

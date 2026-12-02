@@ -6,7 +6,7 @@ Aplicación de escritorio para Windows (Tauri 2 + React) que cambia la resoluci�
 
 **En desarrollo.** Lo que ya funciona:
 
-- Lista los monitores ("Pantalla 1" es siempre el principal) y sus modos.
+- Lista los monitores ("Pantalla 1" es siempre el principal) y sus modos. Si Windows da el nombre del monitor (el que viene en su EDID, p. ej. "AOC 24G2"), también se ve el modelo. Muchas pantallas de laptop y monitores genéricos no lo traen y salen sin modelo.
 - Aplica un modo y lo restaura. Antes de cambiar nada guarda el modo original en `sesion.json`.
 - **JUGAR:** aplica el perfil del juego, abre el exe (o su launcher, por ejemplo Steam) y vigila el proceso. Cuando el juego se cierra, restaura la pantalla sola. Si el juego no aparece en 120 s, también restaura.
 - **DETENER:** restaura la pantalla sin cerrar el juego.
@@ -15,13 +15,13 @@ Aplicación de escritorio para Windows (Tauri 2 + React) que cambia la resoluci�
 - **Biblioteca de juegos:** agregar, editar y borrar juegos desde la app (con el diálogo de Windows para elegir el `.exe`). Se guardan en `games.json` (ver más abajo).
 - No se puede editar ni borrar el juego que se está jugando (`JUEGO_EN_USO`).
 - **PROBAR PERFIL** desde el editor: aplica el modo elegido para verlo antes de jugar; se vuelve atrás con **RESTAURAR**.
-- Barra de sesión siempre visible, con confirmaciones para no dejar el juego "cortado".
+- Barra de sesión debajo del encabezado (en el editor solo aparece si tiene algo que decir), con confirmaciones para no dejar el juego "cortado".
 - **Atajo de emergencia `Ctrl+Alt+Shift+R`:** restaura la pantalla desde cualquier lado (también dentro de un juego en pantalla completa), sin preguntar y sin cerrar el juego.
 - **Ícono en la bandeja del sistema**, siempre. Durante una sesión de juego, la X oculta la ventana en la bandeja en vez de cerrar la app.
 - Si `sesion.json` está dañado, la app vuelve la pantalla al modo de Windows en lugar de quedarse trabada (ver más abajo).
 - **Portadas:** cada juego puede tener una imagen PNG, JPG o WebP de hasta 2 MB, que se elige desde el editor y se ve en la biblioteca (ver [Portadas](#portadas)).
 - Ícono propio de la app (ventana, `.exe` y bandeja).
-- Aspecto tipo terminal, rojo sobre negro, con letra monoespaciada del sistema (Cascadia Mono o Consolas). Con la biblioteca vacía cae una lluvia de caracteres de fondo, que se puede apagar.
+- Aspecto tipo terminal, rojo sobre negro, con la letra JetBrains Mono incluida en la app (solo los caracteres latinos; lo demás sale de Cascadia Mono o Consolas). De fondo, en todas las pantallas, cae una lluvia de caracteres que se puede apagar.
 
 Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `estado_atajo`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `elegir_imagen`, `poner_portada`, `quitar_portada`, `leer_portada`, `jugar`, `detener` y `salir`.
 Eventos: `sesion-iniciada`, `juego-detectado`, `juego-cerrado`, `modo-restaurado`, `error` y `salir-solicitado`.
@@ -43,7 +43,7 @@ npm install
 
 Todo es falso y en memoria: pantalla, sesión, juegos, procesos y los diálogos para elegir el exe y la imagen. **No toca la resolución real**, no escribe `sesion.json` ni `games.json` y no abre ningún programa ni ventana de Windows.
 
-- El monitor es un "Pantalla 1" falso a 1920x1080 @ 60 Hz con 1440x1080 disponible.
+- Hay dos monitores falsos: "Pantalla 1" (principal, 1920x1080 @ 60 Hz con 1440x1080 disponible, modelo "Monitor Simulado 24") y "Pantalla 2" (1280x1024 @ 60 Hz, sin modelo).
 - El atajo de emergencia es falso: no se registra en Windows (`estado_atajo` dice que sí, pero no hay forma de pulsarlo). El ícono de la bandeja sí aparece.
 - Trae dos juegos de ejemplo: "Juego de prueba", que "aparece" a los ~4 s y "se cierra" solo a los ~20 s (la pantalla vuelve unos 2 s después), y "Juego sin exe", que da `EXE_NO_EXISTE` al jugar o al guardar.
 - **BUSCAR…** devuelve siempre `C:\Juegos\Demo\demo.exe` (la ruta del "Juego de prueba").
@@ -149,18 +149,23 @@ Si está **dañado** (JSON roto, otra forma, o una sesión activa sin `monitor_i
 
 ## Uso
 
+### Encabezado
+
+Arriba de todo, el encabezado muestra el modo actual del monitor principal; con una sesión, el modo aplicado (en rojo).
+
 ### Barra de sesión
 
-Arriba de todo, siempre visible:
+Debajo del encabezado:
 
 - Muestra el estado: `> SIN CAMBIOS`, `> APLICANDO…`, `> MODO APLICADO`, `> ESPERANDO EL JUEGO…`, `> JUGANDO`, `> RESTAURANDO…` o `> ERROR`.
-- Si hay una sesión activa, la barra se ilumina en rojo y muestra el juego, el modo original guardado (`modo_original`) y el aplicado (`modo_aplicado`).
+- Si hay una sesión activa, la barra se ilumina en rojo y muestra el juego y `original 1920x1080@60 → aplicado 1440x1080@144`.
 - Los errores se ven como `✕ CODIGO :: mensaje`.
-- También muestra el último error, incluidos los que llegan solos, como `PROCESO_NO_DETECTADO` y `FALLO_RESTAURAR`.
-- En una sesión de juego aparece **DETENER** (con el aviso "No cierres ResLaunch mientras juegas…"). **DETENER** pregunta antes solo si el juego ya apareció.
-- Después de **PROBAR PERFIL** aparece **RESTAURAR**.
+- También muestra el último error, incluidos los que llegan solos, como `PROCESO_NO_DETECTADO` y `FALLO_RESTAURAR`. El error de **JUGAR** aparece dentro de la tarjeta de ese juego.
+- En una sesión de juego aparece **[ DETENER ]** (con el aviso "No cierres ResLaunch mientras juegas…"), en la barra y en la tarjeta del juego. **DETENER** pregunta antes ("¿Detener con el juego abierto?") solo si el juego ya apareció.
+- Después de **PROBAR PERFIL** aparece **[ RESTAURAR ]**.
 - Cuando la pantalla vuelve a la normal, dice por qué: el juego se cerró, DETENER, el atajo, el ícono de la bandeja, un error o datos de la sesión dañados.
-- Abajo recuerda el atajo de emergencia (`emergencia :: Ctrl+Alt+Shift+R`), o avisa si no está disponible.
+- Con una sesión recuerda el atajo de emergencia (`emergencia :: Ctrl+Alt+Shift+R`). Si el atajo no está disponible, lo avisa siempre.
+- En el editor, la barra solo aparece si tiene algo que decir (una sesión, un error o un aviso).
 - Si los datos de la sesión (`sesion.json`) están dañados, muestra el error y **RESTAURAR**: vuelve a la resolución configurada en Windows. Hasta entonces no se puede **JUGAR** ni **PROBAR PERFIL**.
 - Al volver a la ventana, la barra se actualiza sola.
 
@@ -185,21 +190,29 @@ El ícono de ResLaunch está siempre en la bandeja (junto al reloj; puede estar 
 
 ### Biblioteca
 
-- Cada juego muestra su portada (o su inicial en rojo si no tiene), el nombre, el perfil (`1440x1080 @ 144 · Principal`) y los botones **JUGAR**, **EDITAR** y **BORRAR**. El juego que se está jugando tiene borde rojo y `● EN CURSO`.
-- Sin juegos, se ve `SIN JUEGOS TODAVÍA` con **+ AGREGAR JUEGO** y, de fondo, una lluvia de caracteres rojos. El botón `lluvia: ON/OFF` (arriba a la derecha) la apaga, y la app lo recuerda. Si en Windows están desactivados los "Efectos de animación", la lluvia queda apagada. Se pausa sola con la ventana oculta o minimizada y no existe mientras hay juegos en la lista.
-- **JUGAR** se deshabilita mientras hay cualquier sesión activa (o si los datos de la sesión están dañados, hasta darle **RESTAURAR**).
-- **EDITAR** y **BORRAR** se deshabilitan en el juego que se está jugando. ResLaunch nunca cierra el juego: mientras siga abierto, la sesión sigue activa.
+- Cada juego muestra su portada (o su inicial en rojo si no tiene), el nombre, el perfil (`1440x1080 @ 144Hz · principal`, `· DISPLAY2` o `· no conectado`) y los botones **JUGAR**, **EDITAR** y **BORRAR**.
+- El juego de la sesión brilla en rojo, con `● ESPERANDO` (hasta que aparece) o `● EN CURSO`, y solo tiene **[ DETENER ]**.
+- Mientras hay una sesión (de un juego o de **PROBAR PERFIL**), o mientras se aplica o se restaura, los demás juegos y **+ AGREGAR** quedan deshabilitados. ResLaunch nunca cierra el juego: mientras siga abierto, la sesión sigue activa.
+- Con los datos de la sesión dañados, **JUGAR** queda deshabilitado hasta darle **RESTAURAR**.
+- Sin juegos, se ve `SIN JUEGOS TODAVÍA` con **+ AGREGAR JUEGO**.
 - **BORRAR** pregunta antes. Solo quita el juego de ResLaunch (y la copia de su portada); no toca el juego en el disco.
 - Si `games.json` está dañado, se muestra el error y no se puede agregar hasta corregirlo.
+- En una ventana de 600 px de ancho o menos, los botones de cada juego bajan a su propia fila y el editor pasa a una columna.
+
+### Lluvia
+
+- Cae detrás de todas las pantallas. El botón `lluvia: ON/OFF` (abajo a la derecha) la apaga, y la app lo recuerda.
+- Durante una sesión de juego se queda quieta en el último cuadro, sin gastar nada. También se para con la ventana oculta o minimizada.
+- Si en Windows están desactivados los "Efectos de animación", se ve un cuadro quieto (el botón sigue funcionando).
 
 ### Agregar un juego
 
 1. **+ AGREGAR** (o **+ AGREGAR JUEGO** con la biblioteca vacía).
 2. **Nombre**: como quieras que aparezca.
-3. **Programa**: escribe la ruta o usa **BUSCAR…**. Puede ser el juego o un launcher.
+3. **Programa**: escribe la ruta o usa **BUSCAR…**. Puede ser el juego o un launcher (p. ej. `steam.exe`).
 4. **Argumentos** (opcional): la línea de comandos del programa.
 5. **Proceso a vigilar** (opcional): el `.exe` real del juego. Hace falta cuando el programa es un launcher; si queda vacío, se vigila el propio programa.
-6. **Monitor**: "Principal" (lo normal) o "Pantalla N". Si el perfil apunta a un monitor que no está conectado, aparece como "No conectado" y se conserva.
+6. **Monitor**: `\\.\DISPLAY1 · Principal (modelo)` (lo normal) o `\\.\DISPLAYn · Secundario (modelo)`; sin el paréntesis si Windows no da el modelo. Debajo se ve el modo actual. Si el perfil apunta a un monitor que no está conectado, aparece como "No conectado" y se conserva.
 7. **Modo**: viene preseleccionado **1440x1080** con el Hz actual del monitor si existe y, si no, con el Hz más alto. Si el monitor no ofrece 1440x1080, avisa que hay que crearla como resolución personalizada en el panel de tu tarjeta gráfica (AMD Software, Panel de control de NVIDIA…).
 8. **PROBAR PERFIL** (opcional): aplica el modo ahora para verlo. Cuando termines, dale **RESTAURAR** en la barra.
 9. **Portada** (opcional): **CAMBIAR** para elegir la imagen (ver [Portadas](#portadas)).
@@ -212,8 +225,8 @@ Ejemplo con un juego de Steam (Brawlhalla):
 | Programa | `C:\Program Files (x86)\Steam\steam.exe` |
 | Argumentos | `-applaunch 291550` |
 | Proceso a vigilar | `Brawlhalla.exe` |
-| Monitor | Principal |
-| Modo | 1440x1080 @ 144 Hz |
+| Monitor | `\\.\DISPLAY1 · Principal` |
+| Modo | 1440x1080 @ 144Hz |
 
 El número de `-applaunch` es el id de la app en Steam (sale en la URL de su página en la tienda).
 
@@ -241,6 +254,10 @@ cargo test
 
 ```powershell
 cargo test --features simulado
+```
+
+```powershell
+cargo test --all-targets
 ```
 
 ```powershell

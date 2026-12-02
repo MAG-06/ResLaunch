@@ -1,12 +1,20 @@
 .barra-sesion {
-  position: sticky;
-  top: 8px;
-  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-sm);
+  padding: var(--e-md) var(--e-lg);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background-color: var(--superficie);
+  transition:
+    border-color var(--t-estado),
+    background-color var(--t-estado);
 }
 
 /* Con una sesión activa (algo está cambiado), la barra brilla. */
 .barra-sesion[data-activa="true"] {
   border-color: var(--acento);
+  background-color: var(--superficie-alta);
   box-shadow: var(--brillo);
 }
 
@@ -14,43 +22,82 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--e-md);
 }
 
 .barra-estado {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--e-sm);
   min-width: 0;
 }
 
-.barra-estado strong {
-  letter-spacing: 0.06em;
-  color: var(--texto);
-}
-
-.barra-sesion[data-activa="true"] .barra-estado strong {
-  color: var(--acento);
-  text-shadow: var(--brillo-texto);
-}
-
-.barra-estado strong[data-estado="error"] {
-  color: var(--acento-suave);
-}
-
-.barra-modos {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 2px 16px;
-  margin: 10px 0 0;
-}
-
-.barra-modos dt {
+.barra-etiqueta {
+  font: var(--tipo-etiqueta);
+  letter-spacing: var(--espaciado-etiqueta);
+  text-transform: uppercase;
   color: var(--texto-apagado);
 }
 
-.barra-modos dd {
-  margin: 0;
+.barra-etiqueta[data-estado="jugando"],
+.barra-etiqueta[data-estado="aplicando"],
+.barra-etiqueta[data-estado="restaurando"] {
+  color: var(--acento);
+}
+
+.barra-etiqueta[data-estado="error"] {
+  color: var(--acento-suave);
+}
+
+.barra-estado .chip {
+  max-width: 28ch;
+}
+
+.barra-monitor {
+  flex: none;
+  font: var(--tipo-etiqueta-chica);
+  letter-spacing: var(--espaciado-etiqueta-chica);
+  color: var(--texto-apagado);
+}
+
+.barra-fila > button {
+  flex: none;
+}
+
+/* "original … → aplicado …" y la línea de emergencia. */
+.barra-detalle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e-xs) var(--e-md);
+  flex-wrap: wrap;
+  padding-top: var(--e-xs);
+  border-top: 1px solid var(--borde-sutil);
+}
+
+.barra-modos {
+  font-variant-numeric: tabular-nums;
+  color: var(--texto);
+}
+
+.barra-linea {
+  padding-top: var(--e-xs);
+  border-top: 1px solid var(--borde-sutil);
+}
+
+@media (max-width: 600px) {
+  .barra-sesion {
+    padding: var(--e-sm) var(--e-md);
+  }
+
+  .barra-fila {
+    gap: var(--e-sm);
+  }
+
+  .barra-sesion[data-activa="true"] .barra-fila,
+  .barra-detalle {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }

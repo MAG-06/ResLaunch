@@ -6,7 +6,7 @@ interface Props {
   /** `null` para errores del formulario (sin código). */
   codigo: string | null;
   mensaje: string;
-  /** `true` dentro de un campo (`<span>`); si no, párrafo. */
+  /** `true` dentro de un campo (`<span>`, solo texto); si no, párrafo en un recuadro. */
   enLinea?: boolean;
   /** Se anuncia al aparecer (errores que llegan de una acción). */
   alerta?: boolean;
@@ -16,7 +16,7 @@ export function MensajeError({ codigo, mensaje, enLinea = false, alerta = false 
   const Elemento = enLinea ? "span" : "p";
   return (
     <Elemento
-      className="error"
+      className={enLinea ? "error" : "error-recuadro"}
       role={alerta ? "alert" : undefined}
       data-codigo={codigo ?? undefined}
     >

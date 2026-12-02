@@ -47,19 +47,33 @@ struct Adaptadores {
 /// "Juego de prueba" aparece a los ~4 s y se cierra a los ~20 s. Los juegos
 /// creados o editados se pierden al cerrar. "Elegir imagen" da siempre un
 /// PNG de 1×1 que vive en memoria; las portadas también se pierden al cerrar.
+/// Hay dos monitores: "Pantalla 1" (`\\.\DISPLAY1`, con modelo) y
+/// "Pantalla 2" (`\\.\DISPLAY2`, 1280x1024, sin modelo).
 #[cfg(feature = "simulado")]
 fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::simulado::{
         AtajoSimulado, LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria, RepoPortadasMemoria,
         RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
     };
+    use dominio::Modo;
 
     registrar!("[reslaunch] modo simulado: no se toca la pantalla ni se abren juegos");
     let vigilante = Arc::new(VigilanteSimulado::demo());
     let lanzador = LanzadorSimulado::new(&[RepoJuegosMemoria::RUTA_DEMO]);
     lanzador.reiniciar_al_lanzar(vigilante.clone());
+    // Dos monitores: el principal con modelo y un secundario sin modelo.
+    let pantalla = PantallaSimulada::new();
+    pantalla.agregar_monitor(
+        r"\\.\DISPLAY2",
+        Modo::new(1280, 1024, 60),
+        vec![
+            Modo::new(1280, 1024, 75),
+            Modo::new(1280, 1024, 60),
+            Modo::new(1024, 768, 60),
+        ],
+    );
     Ok(Adaptadores {
-        pantalla: Arc::new(PantallaSimulada::new()),
+        pantalla: Arc::new(pantalla),
         repo: Arc::new(RepoSesionMemoria::default()),
         juegos: Arc::new(RepoJuegosMemoria::con_ejemplos()),
         lanzador: Arc::new(lanzador),

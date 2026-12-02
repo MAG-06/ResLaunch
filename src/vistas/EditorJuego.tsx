@@ -23,10 +23,12 @@ import {
   MONITOR_PRINCIPAL,
   buscarPorClave,
   elegirPreseleccion,
+  etiquetaMonitor,
   formatearModo,
   mismoModo,
   modosObjetivo,
   nombreExe,
+  resolverMonitor,
 } from "../modelo/modos";
 import { CODIGOS, type ErrorApp, type Juego, type JuegoEntrada } from "../modelo/tipos";
 
@@ -100,18 +102,25 @@ export function EditorJuego({
 
   const listaPortada = useMemo(() => (guardado ? [guardado] : []), [guardado]);
   const portadas = usePortadas(listaPortada);
-  const urlPortada = guardado ? portadas.get(guardado.id) : null;
-  const leyendoPortada = guardado !== null && guardado.portada !== null && urlPortada === undefined;
+  const miniPortada = guardado ? portadas.get(guardado.id) : null;
+  const urlPortada = miniPortada === undefined ? undefined : (miniPortada?.grande ?? null);
+  const leyendoPortada = guardado !== null && guardado.portada !== null && miniPortada === undefined;
   const tienePortada = guardado ? guardado.portada !== null : pendiente !== null;
 
   // ---------- Monitor ----------
   const conectado = monitor !== null;
   const noConectado = !conectado && !cargando;
-  const otrosMonitores = monitores.filter((m) => !m.principal);
-  const opcionExtra =
+  const principal = resolverMonitor(monitores, MONITOR_PRINCIPAL);
+  const otrosMonitores = monitores.filter((m) => m !== principal);
+  // El monitor del perfil no está entre los de arriba (no está conectado, o
+  // se guardó con el id del principal).
+  const extra =
     b.monitor_id !== MONITOR_PRINCIPAL && !otrosMonitores.some((m) => m.id === b.monitor_id)
-      ? (monitores.find((m) => m.id === b.monitor_id)?.nombre ?? (cargando ? b.monitor_id : "No conectado"))
-      : null;
+      ? (monitores.find((m) => m.id === b.monitor_id) ?? null)
+      : undefined;
+  let opcionExtra: string | null = null;
+  if (extra) opcionExtra = etiquetaMonitor(extra);
+  else if (extra === null) opcionExtra = cargando ? b.monitor_id : `${b.monitor_id} · No conectado`;
 
   // ---------- Modo ----------
   const preseleccion = useMemo(
@@ -255,34 +264,33 @@ export function EditorJuego({
     else setConfirmarSalida(true);
   }
 
-  const titulo = juego ? `// EDITAR «${juego.nombre}»` : "// AGREGAR JUEGO";
+  const titulo = juego ? `EDITAR «${juego.nombre}»` : "AGREGAR JUEGO";
 
   return (
-    <section className="tarjeta">
-      <h2>{titulo}</h2>
-
-      {errorArriba && (
-        <MensajeError codigo={errorArriba.codigo} mensaje={errorArriba.mensaje} alerta />
-      )}
+    <section className="editor">
+      <div className="titulo-seccion">
+        <h2>{titulo}</h2>
+        <span className="titulo-extra">{"// PERFIL DE PANTALLA"}</span>
+      </div>
 
       <form className="formulario" onSubmit={(e) => void alGuardar(e)} noValidate>
+        {errorArriba && (
+          <MensajeError codigo={errorArriba.codigo} mensaje={errorArriba.mensaje} alerta />
+        )}
+
         <div className="editor-arriba">
           <div className="editor-portada">
+            <span className="etiqueta">Portada</span>
             <Portada
               url={urlPortada}
               nombre={b.nombre || (guardado?.nombre ?? "")}
               tamano="grande"
               alt={b.nombre ? `Portada de ${b.nombre}` : "Portada"}
             />
-            {leyendoPortada && <span className="ayuda">cargando…</span>}
-            {pendiente !== null && (
-              <span className="ayuda portada-pendiente">
-                {nombreExe(pendiente)} · se pone al guardar
-              </span>
-            )}
             <div className="fila-botones">
               <button
                 type="button"
+                className="boton-compacto"
                 onClick={() => void alCambiarPortada()}
                 disabled={bloqueado || dialogoAbierto}
               >
@@ -290,14 +298,20 @@ export function EditorJuego({
               </button>
               <button
                 type="button"
-                className="boton-peligro"
+                className="boton-compacto boton-destructivo"
                 onClick={() => void alQuitarPortada()}
                 disabled={bloqueado || dialogoAbierto || !tienePortada}
               >
                 QUITAR
               </button>
             </div>
-            <span className="ayuda">
+            {leyendoPortada && <span className="nota">cargando…</span>}
+            {pendiente !== null && (
+              <span className="nota portada-pendiente">
+                {nombreExe(pendiente)} · se pone al guardar
+              </span>
+            )}
+            <span className="nota">
               {guardado ? `${NOTA_PORTADA} · se guarda al momento` : NOTA_PORTADA}
             </span>
             {errorPortada && (
@@ -312,7 +326,7 @@ export function EditorJuego({
 
           <div className="editor-campos">
             <label className="campo-form">
-              <span>Nombre</span>
+              <span className="etiqueta">Nombre</span>
               <input
                 type="text"
                 value={b.nombre}
@@ -326,7 +340,9 @@ export function EditorJuego({
             </label>
 
             <div className="campo-form">
-              <label htmlFor="editor-programa">Programa</label>
+              <label htmlFor="editor-programa" className="etiqueta">
+                Programa
+              </label>
               <div className="fila-campo">
                 <input
                   id="editor-programa"
@@ -347,9 +363,6 @@ export function EditorJuego({
                   {exe.buscando ? "BUSCANDO…" : "BUSCAR…"}
                 </button>
               </div>
-              <span className="ayuda">
-                Puede ser el juego o un launcher (p. ej. <code>steam.exe</code>)
-              </span>
               {intento && errores.ruta_exe && (
                 <MensajeError codigo={null} mensaje={errores.ruta_exe} enLinea />
               )}
@@ -357,54 +370,53 @@ export function EditorJuego({
                 <MensajeError codigo={errorExe.codigo} mensaje={errorExe.mensaje} enLinea alerta />
               )}
             </div>
-
-            <label className="campo-form">
-              <span>Argumentos (opcional)</span>
-              <input
-                type="text"
-                value={b.argumentos}
-                disabled={bloqueado}
-                onChange={(e) => cambiar({ argumentos: e.currentTarget.value })}
-              />
-              <span className="ayuda">
-                Ejemplo para Steam: <code>-applaunch 291550</code>
-              </span>
-            </label>
-
-            <label className="campo-form">
-              <span>Proceso a vigilar (opcional)</span>
-              <input
-                type="text"
-                value={b.proceso_vigilar}
-                placeholder={nombreExe(b.ruta_exe) || "Juego.exe"}
-                disabled={bloqueado}
-                onChange={(e) => cambiar({ proceso_vigilar: e.currentTarget.value })}
-              />
-              <span className="ayuda">
-                Si abres el juego con un launcher, pon aquí el <code>.exe</code> real del juego
-              </span>
-            </label>
           </div>
         </div>
 
-        <div className="editor-abajo">
+        <div className="editor-dos">
           <label className="campo-form">
-            <span>Monitor</span>
+            <span className="etiqueta">Argumentos</span>
+            <input
+              type="text"
+              value={b.argumentos}
+              placeholder="Opcional"
+              disabled={bloqueado}
+              onChange={(e) => cambiar({ argumentos: e.currentTarget.value })}
+            />
+          </label>
+
+          <label className="campo-form">
+            <span className="etiqueta">Proceso a vigilar</span>
+            <input
+              type="text"
+              value={b.proceso_vigilar}
+              placeholder={nombreExe(b.ruta_exe) || "Juego.exe"}
+              disabled={bloqueado}
+              onChange={(e) => cambiar({ proceso_vigilar: e.currentTarget.value })}
+            />
+          </label>
+        </div>
+
+        <div className="editor-dos editor-perfil">
+          <label className="campo-form">
+            <span className="etiqueta">Monitor</span>
             <select
               value={b.monitor_id}
               disabled={bloqueado}
               onChange={(e) => cambiar({ monitor_id: e.currentTarget.value, modo: null })}
             >
-              <option value={MONITOR_PRINCIPAL}>Principal</option>
+              <option value={MONITOR_PRINCIPAL}>
+                {principal ? etiquetaMonitor(principal) : "Principal"}
+              </option>
               {otrosMonitores.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.nombre}
+                  {etiquetaMonitor(m)}
                 </option>
               ))}
               {opcionExtra !== null && <option value={b.monitor_id}>{opcionExtra}</option>}
             </select>
             {monitor && (
-              <span className="ayuda">Modo actual: {formatearModo(monitor.modo_actual)}</span>
+              <span className="nota">Modo actual: {formatearModo(monitor.modo_actual)}</span>
             )}
             {noConectado && (
               <span className="aviso">Ese monitor no está conectado. Se conserva el perfil guardado.</span>
@@ -428,10 +440,11 @@ export function EditorJuego({
           </div>
         </div>
 
-        <div className="campo-form">
-          <div className="fila-campo">
+        <div className="editor-pie">
+          <div className="editor-botones">
             <button
               type="button"
+              className="boton-aviso"
               onClick={() => {
                 if (monitor && seleccionado) void sesion.aplicar(monitor.id, seleccionado);
               }}
@@ -439,6 +452,18 @@ export function EditorJuego({
             >
               PROBAR PERFIL
             </button>
+            <div className="editor-guardar">
+              <button type="button" onClick={alCancelar} disabled={bloqueado}>
+                CANCELAR
+              </button>
+              <button
+                type="submit"
+                className="boton-principal boton-guardar"
+                disabled={bloqueado || dialogoAbierto || seleccionado === null}
+              >
+                {guardando ? "GUARDANDO…" : "GUARDAR"}
+              </button>
+            </div>
           </div>
           {sesionDeAplicar && (
             <span className="nota">Cuando termines de probar, dale RESTAURAR arriba.</span>
@@ -451,27 +476,14 @@ export function EditorJuego({
             <span className="nota">Ese modo ya está puesto.</span>
           )}
         </div>
-
-        <div className="acciones editor-acciones">
-          <button type="button" onClick={alCancelar} disabled={bloqueado}>
-            CANCELAR
-          </button>
-          <button
-            type="submit"
-            className="boton-principal"
-            disabled={bloqueado || dialogoAbierto || seleccionado === null}
-          >
-            {guardando ? "GUARDANDO…" : "GUARDAR"}
-          </button>
-        </div>
       </form>
 
       <Confirmacion
         abierta={confirmarSalida}
         titulo="Cambios sin guardar"
         mensaje="Tienes cambios sin guardar. ¿Salir sin guardar?"
-        textoConfirmar="Salir"
-        textoCancelar="Seguir editando"
+        textoConfirmar="SALIR SIN GUARDAR"
+        textoCancelar="SEGUIR EDITANDO"
         onConfirmar={() => {
           setConfirmarSalida(false);
           onSalir();

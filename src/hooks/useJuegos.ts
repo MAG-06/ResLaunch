@@ -2,8 +2,7 @@
 // para elegir el exe y la imagen.
 //
 // Después de guardar, borrar o cambiar una portada (salga bien o mal) se
-// vuelve a leer la lista:
-// la verdad la tiene Rust.
+// vuelve a leer la lista: la verdad la tiene Rust.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
