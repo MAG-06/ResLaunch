@@ -5,8 +5,9 @@
   justify-content: center;
   overflow: hidden;
   border: 1px solid var(--borde);
-  border-radius: var(--radio);
-  background-color: var(--superficie);
+  border-radius: var(--radio-sm);
+  background-color: var(--fondo);
+  transition: border-color var(--t-estado);
 }
 
 .portada[data-tamano="chica"] {
@@ -17,6 +18,7 @@
 .portada[data-tamano="grande"] {
   width: 220px;
   height: 124px;
+  border-color: var(--borde-control);
 }
 
 .portada img {
@@ -27,14 +29,23 @@
 }
 
 .portada-inicial {
-  font-weight: 700;
   color: var(--acento);
+  text-transform: uppercase;
 }
 
 .portada[data-tamano="chica"] .portada-inicial {
-  font-size: 1.5em;
+  font: var(--tipo-titulo);
+  letter-spacing: var(--espaciado-titulo);
 }
 
 .portada[data-tamano="grande"] .portada-inicial {
-  font-size: 3em;
+  font: var(--tipo-display);
+  letter-spacing: var(--espaciado-display);
+}
+
+@media (max-width: 600px) {
+  .portada[data-tamano="grande"] .portada-inicial {
+    font: var(--tipo-display-angosto);
+    letter-spacing: var(--espaciado-display-angosto);
+  }
 }

@@ -5,7 +5,7 @@
 // (si el juego ya apareció) y avisan que hay que volver a leer. Así la barra
 // también cambia cuando la sesión empieza sin pasar por la UI.
 
-import { CODIGOS, type ErrorApp, type EstadoSesion, type Sesion } from "../modelo/tipos";
+import { CODIGOS, type ErrorApp, type EstadoSesion, type Modo, type Sesion } from "../modelo/tipos";
 
 /**
  * Juego de la sesión activa. `detectado`: `false` esperando el juego,
@@ -24,6 +24,12 @@ export interface Restauracion {
   deJuego: boolean;
 }
 
+/** Error de JUGAR: se muestra en la tarjeta de ese juego, no en la barra. */
+export interface ErrorJugar {
+  juegoId: string;
+  error: ErrorApp;
+}
+
 export interface EstadoReducer {
   /** `null` mientras carga o si no se pudo leer. */
   sesion: Sesion | null;
@@ -31,6 +37,8 @@ export interface EstadoReducer {
   juego: JuegoEnCurso | null;
   /** Último error (de un comando o de un evento). Se limpia al empezar otra acción. */
   error: ErrorApp | null;
+  /** Último fallo de JUGAR. Se limpia al empezar otra acción. */
+  errorJugar: ErrorJugar | null;
   /** Último `modo-restaurado`. Se limpia al empezar otra acción. */
   ultimaRestauracion: Restauracion | null;
   /**
@@ -49,6 +57,7 @@ export type Accion =
   | { tipo: "inicio"; transitorio: EstadoSesion }
   | { tipo: "accion-ok"; sesion: Sesion }
   | { tipo: "accion-fallo"; error: ErrorApp }
+  | { tipo: "jugar-fallo"; juegoId: string; error: ErrorApp }
   | { tipo: "sesion-leida"; sesion: Sesion }
   | { tipo: "lectura-fallo"; error: ErrorApp }
   | { tipo: "sesion-iniciada"; juegoId: string }
@@ -62,6 +71,7 @@ export const INICIAL: EstadoReducer = {
   estado: "idle",
   juego: null,
   error: null,
+  errorJugar: null,
   ultimaRestauracion: null,
   sesionIlegible: false,
   marcaPantalla: 0,
@@ -93,6 +103,30 @@ function cambioActiva(anterior: Sesion | null, nueva: Sesion): boolean {
   return anterior !== null && anterior.activa !== nueva.activa;
 }
 
+function mismoModoONulo(a: Modo | null, b: Modo | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.ancho === b.ancho && a.alto === b.alto && a.hz === b.hz;
+}
+
+/** ¿Dicen lo mismo las dos lecturas de `estado_sesion`? */
+function mismaSesion(a: Sesion | null, b: Sesion): boolean {
+  return (
+    a !== null &&
+    a.activa === b.activa &&
+    a.juego_id === b.juego_id &&
+    a.monitor_id === b.monitor_id &&
+    a.iniciada === b.iniciada &&
+    a.pid === b.pid &&
+    mismoModoONulo(a.modo_original, b.modo_original) &&
+    mismoModoONulo(a.modo_aplicado, b.modo_aplicado)
+  );
+}
+
+function mismoJuego(a: JuegoEnCurso | null, b: JuegoEnCurso | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.id === b.id && a.detectado === b.detectado;
+}
+
 function estadoDe(sesion: Sesion): EstadoSesion {
   return sesion.activa ? "jugando" : "idle";
 }
@@ -103,16 +137,24 @@ function estadoDe(sesion: Sesion): EstadoSesion {
  * de `estado_sesion`. Con una acción en curso no se toca nada: decide su
  * respuesta.
  */
-function sinErrorViejo(s: EstadoReducer): Pick<EstadoReducer, "estado" | "error"> {
-  if (esTransitorio(s.estado)) return { estado: s.estado, error: s.error };
+function sinErrorViejo(
+  s: EstadoReducer,
+): Pick<EstadoReducer, "estado" | "error" | "errorJugar"> {
+  if (esTransitorio(s.estado)) return { estado: s.estado, error: s.error, errorJugar: s.errorJugar };
   const estado = s.estado === "error" ? (s.sesion ? estadoDe(s.sesion) : "idle") : s.estado;
-  return { estado, error: null };
+  return { estado, error: null, errorJugar: null };
 }
 
 export function reducir(s: EstadoReducer, a: Accion): EstadoReducer {
   switch (a.tipo) {
     case "inicio":
-      return { ...s, estado: a.transitorio, error: null, ultimaRestauracion: null };
+      return {
+        ...s,
+        estado: a.transitorio,
+        error: null,
+        errorJugar: null,
+        ultimaRestauracion: null,
+      };
 
     case "accion-ok":
       return {
@@ -127,16 +169,36 @@ export function reducir(s: EstadoReducer, a: Accion): EstadoReducer {
     case "accion-fallo":
       return { ...s, estado: "error", error: a.error, marcaPantalla: s.marcaPantalla + 1 };
 
-    case "sesion-leida":
+    // La barra no muestra el error: vuelve al estado que diga la sesión.
+    case "jugar-fallo":
       return {
         ...s,
-        sesion: a.sesion,
-        // Una acción en curso o un error visible no se pisan con una lectura.
-        estado: esTransitorio(s.estado) || s.estado === "error" ? s.estado : estadoDe(a.sesion),
-        juego: juegoPara(a.sesion, s.juego),
-        sesionIlegible: false,
-        marcaPantalla: cambioActiva(s.sesion, a.sesion) ? s.marcaPantalla + 1 : s.marcaPantalla,
+        estado: s.sesion ? estadoDe(s.sesion) : "idle",
+        errorJugar: { juegoId: a.juegoId, error: a.error },
+        marcaPantalla: s.marcaPantalla + 1,
       };
+
+    case "sesion-leida": {
+      // Una acción en curso o un error visible no se pisan con una lectura.
+      const estado =
+        esTransitorio(s.estado) || s.estado === "error" ? s.estado : estadoDe(a.sesion);
+      const juego = juegoPara(a.sesion, s.juego);
+      const marcaPantalla = cambioActiva(s.sesion, a.sesion)
+        ? s.marcaPantalla + 1
+        : s.marcaPantalla;
+      // Nada cambió (p. ej. la relectura al enfocar la ventana): el mismo
+      // estado, así React no vuelve a dibujar nada.
+      if (
+        mismaSesion(s.sesion, a.sesion) &&
+        estado === s.estado &&
+        mismoJuego(juego, s.juego) &&
+        !s.sesionIlegible &&
+        marcaPantalla === s.marcaPantalla
+      ) {
+        return s;
+      }
+      return { ...s, sesion: a.sesion, estado, juego, sesionIlegible: false, marcaPantalla };
+    }
 
     case "lectura-fallo":
       return {

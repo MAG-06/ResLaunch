@@ -1,55 +1,130 @@
 .tarjeta-juego {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
-  border: 1px solid var(--borde-tarjeta);
-  border-radius: var(--radio-grande);
-  background-color: var(--fondo);
+  flex-direction: column;
+  gap: var(--e-md);
+  padding: var(--e-md);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background-color: var(--superficie);
+  transition: border-color var(--t-estado);
 }
 
-.tarjeta-juego[data-en-uso="true"] {
+.tarjeta-juego[data-estado="normal"]:hover {
+  border-color: var(--borde-control);
+}
+
+/* Con el error de JUGAR adentro. */
+.tarjeta-juego[data-error="true"],
+.tarjeta-juego[data-error="true"]:hover {
   border-color: var(--acento);
-  box-shadow: var(--brillo);
+}
+
+.tarjeta-fila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e-md);
+}
+
+.tarjeta-info {
+  display: flex;
+  align-items: center;
+  gap: var(--e-md);
+  min-width: 0;
 }
 
 .datos-juego {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  overflow-wrap: anywhere;
+  gap: var(--e-xs);
 }
 
-.datos-juego strong {
+.titulo-juego {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--e-sm);
+  min-width: 0;
+}
+
+.titulo-juego h3 {
+  min-width: 0;
+  max-width: 100%;
+  font: var(--tipo-titulo-chico);
+  letter-spacing: var(--espaciado-titulo-chico);
   color: var(--texto);
 }
 
-.datos-juego .nota {
-  margin: 0;
+.perfil-juego {
+  font-variant-numeric: tabular-nums;
+  color: var(--texto-apagado);
 }
 
-.en-curso {
-  font-size: 0.85em;
-  font-weight: 700;
+.chip-en-curso {
+  flex: none;
   color: var(--acento);
-  text-shadow: var(--brillo-texto);
 }
 
 .botones-juego {
   flex: none;
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--e-sm);
 }
 
-/* Ventana angosta: los botones bajan a su propia fila. */
+/* ---------- El juego de la sesión ---------- */
+
+.tarjeta-juego[data-estado="en-curso"],
+.tarjeta-juego[data-estado="esperando"] {
+  border-color: var(--acento);
+  background-color: var(--superficie-alta);
+  box-shadow: var(--brillo);
+}
+
+.tarjeta-juego[data-estado="en-curso"] .portada,
+.tarjeta-juego[data-estado="esperando"] .portada {
+  border-color: var(--acento);
+}
+
+.tarjeta-juego[data-estado="en-curso"] .perfil-juego,
+.tarjeta-juego[data-estado="esperando"] .perfil-juego {
+  color: var(--acento-suave);
+}
+
+/* ---------- Otra sesión en curso: todo apagado ---------- */
+
+.tarjeta-juego[data-estado="apagada"] {
+  border-color: var(--borde-sutil);
+}
+
+.tarjeta-juego[data-estado="apagada"] .portada {
+  border-color: var(--borde-sutil);
+}
+
+.tarjeta-juego[data-estado="apagada"] .portada-inicial,
+.tarjeta-juego[data-estado="apagada"] .titulo-juego h3 {
+  color: var(--texto-apagado);
+}
+
+.tarjeta-juego[data-estado="apagada"] .portada img {
+  opacity: 0.4;
+}
+
+/* Ventana angosta: los botones bajan a su propia fila, a lo ancho. */
 @media (max-width: 600px) {
-  .tarjeta-juego {
-    flex-wrap: wrap;
+  .tarjeta-fila {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .botones-juego {
-    flex-basis: 100%;
-    justify-content: flex-end;
+    padding-top: var(--e-sm);
+    border-top: 1px solid var(--borde-sutil);
+  }
+
+  .botones-juego > button {
+    flex: 1;
   }
 }

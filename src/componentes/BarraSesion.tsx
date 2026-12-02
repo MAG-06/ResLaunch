@@ -1,7 +1,7 @@
-// Barra de sesión (siempre visible). Componente de presentación: solo props.
+// Barra de sesión. Componente de presentación: solo props.
 
 import type { Restauracion } from "../contexto/sesionReducer";
-import { formatearModo } from "../modelo/modos";
+import { formatearModoCorto } from "../modelo/modos";
 import { MOTIVOS, type ErrorApp, type EstadoAtajo, type EstadoSesion, type Sesion } from "../modelo/tipos";
 import { MensajeError } from "./MensajeError";
 
@@ -28,6 +28,28 @@ interface Props {
   atajo: EstadoAtajo | null;
   onDetener: () => void;
   onRestaurar: () => void;
+}
+
+/**
+ * ¿La barra tiene algo que decir además de "> SIN CAMBIOS"? (sesión, acción
+ * en curso, error, aviso de restauración o atajo no registrado).
+ */
+export function barraTieneAlgo(p: {
+  sesion: Sesion | null;
+  estado: EstadoSesion;
+  error: ErrorApp | null;
+  sesionIlegible: boolean;
+  ultimaRestauracion: Restauracion | null;
+  atajo: EstadoAtajo | null;
+}): boolean {
+  return (
+    p.sesion?.activa === true ||
+    p.estado !== "idle" ||
+    p.error !== null ||
+    p.sesionIlegible ||
+    p.ultimaRestauracion !== null ||
+    p.atajo?.registrado === false
+  );
 }
 
 function etiqueta(estado: EstadoSesion, deJuego: boolean, detectado: boolean): string {
@@ -85,49 +107,67 @@ export function BarraSesion({
   const activa = sesion?.activa === true;
   const deJuego = activa && sesion?.juego_id !== null;
   const ocupado = estado === "aplicando" || estado === "restaurando";
+  // Con brillo solo mientras hay algo cambiado y nada en curso.
+  const encendida = activa && !ocupado;
   const combinacion = atajo?.combinacion ?? COMBINACION_POR_DEFECTO;
 
   // Detener con un juego; Restaurar con "Aplicar" o con los datos dañados.
   let boton = null;
   if (activa && deJuego) {
     boton = (
-      <button type="button" className="boton-peligro" onClick={onDetener} disabled={ocupado}>
+      <button type="button" className="boton-detener" onClick={onDetener} disabled={ocupado}>
         [ DETENER ]
       </button>
     );
   } else if (activa || sesionIlegible) {
     boton = (
-      <button type="button" onClick={onRestaurar} disabled={ocupado}>
+      <button type="button" className="boton-detener" onClick={onRestaurar} disabled={ocupado}>
         [ RESTAURAR ]
       </button>
     );
   }
 
+  const original = activa ? sesion?.modo_original : null;
+  const aplicado = activa ? sesion?.modo_aplicado : null;
+
   return (
-    <section className="tarjeta barra-sesion" data-activa={activa} aria-live="polite">
+    <section
+      className="barra-sesion"
+      data-activa={encendida}
+      aria-label="Estado de sesión"
+      aria-live="polite"
+    >
       <div className="barra-fila">
         <div className="barra-estado">
-          <strong data-estado={estado}>{etiqueta(estado, deJuego, detectado)}</strong>
-          {deJuego && nombreJuego && <span className="chip">{nombreJuego}</span>}
+          <span className="barra-etiqueta" data-estado={estado}>
+            {etiqueta(estado, deJuego, detectado)}
+          </span>
+          {deJuego && nombreJuego && (
+            <span className="chip" title={nombreJuego}>
+              {nombreJuego}
+            </span>
+          )}
         </div>
-        {boton}
+        {boton ?? (
+          <span className="barra-monitor">
+            <span className="largo">monitor: principal</span>
+            <span className="corto">principal</span>
+          </span>
+        )}
       </div>
 
-      {activa && sesion?.modo_original && (
-        <dl className="barra-modos">
-          <dt>modo_original</dt>
-          <dd>{formatearModo(sesion.modo_original)}</dd>
-          {sesion.modo_aplicado && (
-            <>
-              <dt>modo_aplicado</dt>
-              <dd>{formatearModo(sesion.modo_aplicado)}</dd>
-            </>
-          )}
-        </dl>
+      {original && (
+        <div className="barra-detalle">
+          <span className="barra-modos">
+            original {formatearModoCorto(original)}
+            {aplicado && <> → aplicado {formatearModoCorto(aplicado)}</>}
+          </span>
+          {atajo?.registrado && <span className="nota">emergencia :: {atajo.combinacion}</span>}
+        </div>
       )}
 
       {!activa && ultimaRestauracion && (
-        <p className="nota" data-motivo={ultimaRestauracion.motivo}>
+        <p className="nota barra-linea" data-motivo={ultimaRestauracion.motivo}>
           {textoRestauracion(ultimaRestauracion, combinacion)}
         </p>
       )}
@@ -136,15 +176,12 @@ export function BarraSesion({
 
       {error && <MensajeError codigo={error.codigo} mensaje={error.mensaje} alerta />}
 
-      {atajo &&
-        (atajo.registrado ? (
-          <p className="nota">emergencia :: {atajo.combinacion}</p>
-        ) : (
-          <p className="aviso">
-            Atajo de emergencia no disponible: otra app usa {atajo.combinacion}. Usa DETENER o el
-            ícono de la bandeja.
-          </p>
-        ))}
+      {atajo && !atajo.registrado && (
+        <p className="aviso">
+          Atajo de emergencia no disponible: otra app usa {atajo.combinacion}. Usa DETENER o el
+          ícono de la bandeja.
+        </p>
+      )}
     </section>
   );
 }

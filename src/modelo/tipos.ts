@@ -11,6 +11,8 @@ export interface Monitor {
   nombre: string;
   principal: boolean;
   modo_actual: Modo;
+  /** Nombre del monitor según el EDID (p. ej. "AOC 24G2"), o `null` si no lo trae. Clonados: "A / B". */
+  modelo: string | null;
 }
 
 /** En la sesión inactiva, todo lo que no es `activa` llega en `null`. */

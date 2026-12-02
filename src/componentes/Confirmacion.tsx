@@ -1,4 +1,5 @@
 // Modal de confirmación propio (sin window.confirm). Solo props.
+// Cancelar a la izquierda (con el foco) y confirmar a la derecha.
 
 import { useEffect, useRef } from "react";
 
@@ -48,12 +49,12 @@ export function Confirmacion({
       >
         <h2 id="confirmacion-titulo">{titulo}</h2>
         <p id="confirmacion-mensaje">{mensaje}</p>
-        <div className="acciones">
-          <button type="button" className="boton-peligro" onClick={onConfirmar}>
-            {textoConfirmar}
-          </button>
+        <div className="modal-acciones">
           <button type="button" ref={cancelar} onClick={onCancelar}>
             {textoCancelar}
+          </button>
+          <button type="button" className="boton-principal" onClick={onConfirmar}>
+            {textoConfirmar}
           </button>
         </div>
       </div>

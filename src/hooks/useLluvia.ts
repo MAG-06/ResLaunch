@@ -1,7 +1,7 @@
-// ViewModel: si la lluvia de la biblioteca vacía está encendida.
+// ViewModel: si la lluvia de fondo está encendida.
 //
 // La preferencia se recuerda en este equipo. Si no se puede leer, queda
-// encendida. Con "reducir movimiento" de Windows, siempre apagada.
+// encendida. Con "reducir movimiento" de Windows se ve quieta (no se apaga).
 
 import { useCallback, useState, useSyncExternalStore } from "react";
 
@@ -35,9 +35,9 @@ function movimientoReducidoAhora(): boolean {
 }
 
 export interface EstadoLluvia {
-  /** Se ve y se mueve. */
+  /** Se ve. */
   encendida: boolean;
-  /** Windows pide reducir el movimiento: no se puede encender. */
+  /** Windows pide reducir el movimiento: encendida, se ve quieta. */
   movimientoReducido: boolean;
   alternar: () => void;
 }
@@ -52,5 +52,5 @@ export function useLluvia(): EstadoLluvia {
     setPreferida(nueva);
   }, [preferida]);
 
-  return { encendida: preferida && !movimientoReducido, movimientoReducido, alternar };
+  return { encendida: preferida, movimientoReducido, alternar };
 }

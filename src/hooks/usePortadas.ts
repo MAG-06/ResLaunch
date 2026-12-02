@@ -3,13 +3,15 @@
 import { useEffect, useState } from "react";
 
 import type { Juego } from "../modelo/tipos";
-import { pedirPortada, portadaConocida } from "./portadas";
+import { pedirPortada, portadaConocida, type Miniaturas } from "./portadas";
+
+export type { Miniaturas } from "./portadas";
 
 /**
- * Por `id` de juego: `string` (data URL), `null` (sin portada) o sin entrada
+ * Por `id` de juego: las miniaturas, `null` (sin portada) o sin entrada
  * (todavía se está leyendo). Se piden en el orden de la lista.
  */
-export function usePortadas(juegos: readonly Juego[]): ReadonlyMap<string, string | null> {
+export function usePortadas(juegos: readonly Juego[]): ReadonlyMap<string, Miniaturas | null> {
   // Solo para volver a dibujar cuando llega una portada.
   const [, setLlegadas] = useState(0);
 
@@ -26,7 +28,7 @@ export function usePortadas(juegos: readonly Juego[]): ReadonlyMap<string, strin
     };
   }, [juegos]);
 
-  const mapa = new Map<string, string | null>();
+  const mapa = new Map<string, Miniaturas | null>();
   for (const juego of juegos) {
     const url = portadaConocida(juego);
     if (url !== undefined) mapa.set(juego.id, url);

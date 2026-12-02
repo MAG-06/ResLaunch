@@ -145,7 +145,11 @@ export function SesionProvider({ children }: { children: ReactNode }) {
 
   // ---------- Acciones ----------
   const ejecutar = useCallback(
-    async (transitorio: EstadoSesion, accion: () => Promise<Sesion>): Promise<boolean> => {
+    async (
+      transitorio: EstadoSesion,
+      accion: () => Promise<Sesion>,
+      juegoId: string | null = null,
+    ): Promise<boolean> => {
       if (enCurso.current) return false;
       enCurso.current = true;
       despachar({ tipo: "inicio", transitorio });
@@ -155,7 +159,12 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         despachar({ tipo: "accion-ok", sesion });
         return true;
       } catch (e) {
-        despachar({ tipo: "accion-fallo", error: normalizarError(e) });
+        const error = normalizarError(e);
+        despachar(
+          juegoId === null
+            ? { tipo: "accion-fallo", error }
+            : { tipo: "jugar-fallo", juegoId, error },
+        );
         // Tras un fallo no se supone nada: se vuelve a preguntar a Rust.
         await refrescar();
         return false;
@@ -171,7 +180,7 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     [ejecutar],
   );
   const restaurar = useCallback(() => ejecutar("restaurando", restaurarApi), [ejecutar]);
-  const jugar = useCallback((id: string) => ejecutar("aplicando", () => jugarApi(id)), [ejecutar]);
+  const jugar = useCallback((id: string) => ejecutar("aplicando", () => jugarApi(id), id), [ejecutar]);
   const detener = useCallback(() => ejecutar("restaurando", detenerApi), [ejecutar]);
 
   // ---------- Salir (desde la bandeja) ----------
@@ -197,8 +206,8 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         abierta={salirPendiente}
         titulo="¿Salir de ResLaunch?"
         mensaje={mensajeSalir(estado.sesion)}
-        textoConfirmar="Salir"
-        textoCancelar="Cancelar"
+        textoConfirmar="SALIR"
+        textoCancelar="CANCELAR"
         onConfirmar={() => void alConfirmarSalir()}
         onCancelar={() => setSalirPendiente(false)}
       />

@@ -1,8 +1,24 @@
+/* Detrás de todo, en toda la ventana. */
 .lluvia {
-  position: absolute;
+  position: fixed;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   display: block;
+  opacity: 0.4;
   pointer-events: none;
+}
+
+/* El interruptor va en minúsculas, como un comando. */
+.boton-lluvia {
+  position: fixed;
+  right: var(--e-lg);
+  bottom: var(--e-lg);
+  z-index: 20;
+  padding: var(--e-xs) var(--e-md);
+  font: var(--tipo-etiqueta-chica);
+  letter-spacing: var(--espaciado-etiqueta-chica);
+  text-transform: none;
+  color: var(--texto-apagado);
 }

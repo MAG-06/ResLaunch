@@ -1,4 +1,4 @@
-// Componente de presentación: solo props.
+// El selector del modo del monitor (en el editor). Solo props.
 
 import { claveModo, formatearModo } from "../modelo/modos";
 import type { Modo } from "../modelo/tipos";
@@ -15,7 +15,7 @@ interface Props {
 export function SelectorModo({ modos, seleccionado, deshabilitado, onCambiar }: Props) {
   return (
     <label className="selector-modo">
-      <span>Modo</span>
+      <span className="etiqueta">Modo</span>
       <select
         value={seleccionado ? claveModo(seleccionado) : ""}
         disabled={deshabilitado || modos.length === 0}

@@ -1,26 +1,54 @@
+/* Por encima de la lluvia y de su botón. */
 .fondo-modal {
   position: fixed;
   inset: 0;
-  z-index: 10;
+  z-index: 30;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
-  background-color: rgba(0, 0, 0, 0.75);
+  padding: var(--e-lg);
+  background-color: rgba(0, 0, 0, 0.8);
+  animation: modal-entra var(--t-entrada);
 }
 
 .modal {
-  max-width: 440px;
-  padding: 20px;
-  border: 1px solid var(--borde);
-  border-radius: var(--radio-grande);
+  width: 100%;
+  max-width: 448px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-lg);
+  padding: var(--e-xl);
+  border: 1px solid var(--acento);
+  border-radius: var(--radio);
   background-color: var(--superficie);
+  box-shadow: var(--brillo);
 }
 
 .modal h2 {
-  margin-bottom: 10px;
+  padding-bottom: var(--e-sm);
+  border-bottom: 1px solid var(--borde-sutil);
+  font: var(--tipo-titulo);
+  letter-spacing: var(--espaciado-titulo);
+  text-transform: uppercase;
+  color: var(--acento);
+  overflow-wrap: anywhere;
 }
 
 .modal p {
-  margin: 0;
+  color: var(--texto);
+}
+
+.modal-acciones {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--e-sm);
+  padding-top: var(--e-sm);
+}
+
+@keyframes modal-entra {
+  from {
+    opacity: 0;
+  }
 }
