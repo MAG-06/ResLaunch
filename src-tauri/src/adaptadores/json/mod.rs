@@ -1,4 +1,5 @@
 mod repo_juegos;
+mod repo_portadas;
 mod repo_sesion;
 
 use std::ffi::OsString;
@@ -7,6 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub use repo_juegos::RepoJuegosJson;
+pub use repo_portadas::RepoPortadasDisco;
 pub use repo_sesion::RepoSesionJson;
 
 /// `<ruta>.tmp`, en la misma carpeta (así el renombrado es atómico).

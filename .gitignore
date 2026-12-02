@@ -33,6 +33,8 @@ games.json
 sesion.json
 *.dañado
 *.antes.json
+portadas/
+*.tmp
 
 # Secretos y configuración local
 .env

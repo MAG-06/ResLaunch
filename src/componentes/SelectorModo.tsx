@@ -3,6 +3,8 @@
 import { claveModo, formatearModo } from "../modelo/modos";
 import type { Modo } from "../modelo/tipos";
 
+import "./SelectorModo.css";
+
 interface Props {
   modos: Modo[];
   seleccionado: Modo | null;
@@ -12,7 +14,7 @@ interface Props {
 
 export function SelectorModo({ modos, seleccionado, deshabilitado, onCambiar }: Props) {
   return (
-    <label className="campo">
+    <label className="selector-modo">
       <span>Modo</span>
       <select
         value={seleccionado ? claveModo(seleccionado) : ""}

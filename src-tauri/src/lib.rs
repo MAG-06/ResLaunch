@@ -21,7 +21,9 @@ use tauri::{Manager, RunEvent, WindowEvent};
 use adaptadores::tauri::{NotificadorTauri, bandeja};
 use casos_uso::{PuertosJuego, TiemposVigilancia};
 use comandos::Estado;
-use puertos::{Atajo, Lanzador, Pantalla, RepoJuegos, RepoSesion, SelectorArchivos, Vigilante};
+use puertos::{
+    Atajo, Lanzador, Pantalla, RepoJuegos, RepoPortadas, RepoSesion, SelectorArchivos, Vigilante,
+};
 
 #[cfg(all(not(windows), not(feature = "simulado")))]
 compile_error!("ResLaunch solo funciona en Windows. En otro sistema usa `--features simulado`.");
@@ -34,6 +36,7 @@ struct Adaptadores {
     lanzador: Arc<dyn Lanzador + Send + Sync>,
     vigilante: Arc<dyn Vigilante + Send + Sync>,
     selector: Arc<dyn SelectorArchivos + Send + Sync>,
+    portadas: Arc<dyn RepoPortadas + Send + Sync>,
     atajo: Arc<dyn Atajo + Send + Sync>,
 }
 
@@ -42,12 +45,13 @@ struct Adaptadores {
 /// atajo es falso (no registra nada en Windows; `estado_atajo` dice
 /// `registrado: true` y no hay forma de pulsarlo). El
 /// "Juego de prueba" aparece a los ~4 s y se cierra a los ~20 s. Los juegos
-/// creados o editados se pierden al cerrar.
+/// creados o editados se pierden al cerrar. "Elegir imagen" da siempre un
+/// PNG de 1×1 que vive en memoria; las portadas también se pierden al cerrar.
 #[cfg(feature = "simulado")]
 fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::simulado::{
-        AtajoSimulado, LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria, RepoSesionMemoria,
-        SelectorArchivosSimulado, VigilanteSimulado,
+        AtajoSimulado, LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria, RepoPortadasMemoria,
+        RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
     };
 
     registrar!("[reslaunch] modo simulado: no se toca la pantalla ni se abren juegos");
@@ -62,15 +66,16 @@ fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         vigilante,
         // "Elige" siempre el exe del "Juego de prueba", que el lanzador acepta.
         selector: Arc::new(SelectorArchivosSimulado::new()),
+        portadas: Arc::new(RepoPortadasMemoria::con_demo()),
         atajo: Arc::new(AtajoSimulado::new(true)),
     })
 }
 
 /// Real: WinAPI + `app_data_dir()` (`%APPDATA%\com.reslaunch.app\`) con
-/// `sesion.json` y `games.json`.
+/// `sesion.json`, `games.json` y la carpeta `portadas\`.
 #[cfg(all(windows, not(feature = "simulado")))]
 fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
-    use adaptadores::json::{RepoJuegosJson, RepoSesionJson};
+    use adaptadores::json::{RepoJuegosJson, RepoPortadasDisco, RepoSesionJson};
     use adaptadores::windows::{
         AtajoWindows, LanzadorWindows, PantallaWindows, SelectorArchivosWindows, VigilanteWindows,
     };
@@ -84,6 +89,7 @@ fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         lanzador: Arc::new(LanzadorWindows::new()),
         vigilante: Arc::new(VigilanteWindows::new()),
         selector: Arc::new(SelectorArchivosWindows::new(hwnd_principal(app))),
+        portadas: Arc::new(RepoPortadasDisco::new(carpeta)),
         atajo: Arc::new(AtajoWindows::new()),
     })
 }
@@ -122,7 +128,12 @@ pub fn run() {
                 vigilante: a.vigilante,
                 notificador: Arc::new(NotificadorTauri::new(app.handle().clone())),
             };
-            let estado = Estado::new(puertos, a.selector, TiemposVigilancia::default());
+            let estado = Estado::new(
+                puertos,
+                a.selector,
+                a.portadas,
+                TiemposVigilancia::default(),
+            );
             // Síncrono: cuando React lea `estado_sesion`, la sesión vieja ya
             // se limpió. Sus eventos pueden perderse (React aún no escucha).
             estado.recuperar_al_arrancar();
@@ -161,6 +172,10 @@ pub fn run() {
             comandos::guardar_juego,
             comandos::borrar_juego,
             comandos::elegir_exe,
+            comandos::elegir_imagen,
+            comandos::poner_portada,
+            comandos::quitar_portada,
+            comandos::leer_portada,
             comandos::jugar,
             comandos::detener,
             comandos::salir,

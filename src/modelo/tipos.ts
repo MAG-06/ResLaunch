@@ -61,6 +61,8 @@ export const CODIGOS = {
   PROCESO_NO_DETECTADO: "PROCESO_NO_DETECTADO",
   /** Editar o borrar el juego de la sesión activa. */
   JUEGO_EN_USO: "JUEGO_EN_USO",
+  /** La imagen elegida para la portada no es PNG, JPG ni WebP, o pesa más de 2 MB. */
+  IMAGEN_INVALIDA: "IMAGEN_INVALIDA",
   /** Lo pone el front cuando el error no tiene la forma `{codigo, mensaje}`. */
   DESCONOCIDO: "DESCONOCIDO",
 } as const;
@@ -95,7 +97,8 @@ export interface Juego {
 
 /**
  * Lo que se manda a `guardar_juego`. Sin `id` (o `null` / `""`) = crear.
- * El backend pone `id`, `creado` y `actualizado`, e ignora `portada`.
+ * El backend pone `id`, `creado` y `actualizado`, e ignora `portada`
+ * (la portada se pone y se quita aparte).
  * Los números tienen que ir como números: con otro tipo, Tauri rechaza.
  */
 export interface JuegoEntrada {

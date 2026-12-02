@@ -27,3 +27,12 @@ export function normalizarError(error: unknown): ErrorApp {
   console.error("[api] error con forma inesperada:", error);
   return { codigo: CODIGOS.DESCONOCIDO, mensaje: MENSAJE_DESCONOCIDO };
 }
+
+/**
+ * Texto de un error para mostrar, estilo terminal: `✕ CODIGO :: mensaje`.
+ * Sin código (validación del formulario): `✕ mensaje`. Solo es texto: para
+ * decidir se usa `codigo`.
+ */
+export function lineaError(codigo: string | null, mensaje: string): string {
+  return codigo ? `✕ ${codigo} :: ${mensaje}` : `✕ ${mensaje}`;
+}

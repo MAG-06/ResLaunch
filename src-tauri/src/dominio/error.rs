@@ -25,6 +25,7 @@ impl ErrorApp {
     pub const FALLO_ABRIR_JUEGO: &'static str = "FALLO_ABRIR_JUEGO";
     pub const PROCESO_NO_DETECTADO: &'static str = "PROCESO_NO_DETECTADO";
     pub const JUEGO_EN_USO: &'static str = "JUEGO_EN_USO";
+    pub const IMAGEN_INVALIDA: &'static str = "IMAGEN_INVALIDA";
 
     fn nuevo(codigo: &str, mensaje: &str) -> Self {
         Self {
@@ -111,6 +112,14 @@ impl ErrorApp {
         )
     }
 
+    /// La portada no existe, no es PNG, JPG ni WebP, o pasa de 2 MB.
+    pub fn imagen_invalida() -> Self {
+        Self::nuevo(
+            Self::IMAGEN_INVALIDA,
+            "No se puede usar esa imagen. Tiene que ser PNG, JPG o WebP de hasta 2 MB.",
+        )
+    }
+
     /// `FALLO_GUARDAR` al escribir `games.json`.
     pub fn fallo_guardar_juegos() -> Self {
         Self::nuevo(
@@ -183,6 +192,7 @@ mod tests {
             ),
             (ErrorApp::juegos_danados(), ErrorApp::DATOS_INVALIDOS),
             (ErrorApp::juego_en_uso(), ErrorApp::JUEGO_EN_USO),
+            (ErrorApp::imagen_invalida(), ErrorApp::IMAGEN_INVALIDA),
             (ErrorApp::fallo_guardar_juegos(), ErrorApp::FALLO_GUARDAR),
             (
                 ErrorApp::campo_invalido("Falta el nombre del juego."),
