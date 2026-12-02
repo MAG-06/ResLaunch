@@ -20,17 +20,22 @@
 //! `invoke("guardar_juego", { juego })`: los campos de `juego` van en
 //! snake_case, igual que en la respuesta de `listar_juegos`.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::casos_uso::{
-    AplicarModo, Consultas, ControlSesion, GestionarJuegos, IniciarJuego, PuertosJuego,
-    RecuperarSesion, TerminarSesion, TiemposVigilancia,
+    AplicarModo, Consultas, ControlSesion, GestionarJuegos, IniciarJuego, Origen, PuertosJuego,
+    RecuperarSesion, Restaurar, TerminarSesion, TiemposVigilancia, TrabajadorAtajo,
 };
-use crate::dominio::{ErrorApp, Juego, JuegoEntrada, Modo, Monitor, Sesion};
-use crate::puertos::SelectorArchivos;
+use crate::dominio::{
+    AccionSalir, ErrorApp, EstadoAtajo, Evento, Juego, JuegoEntrada, Modo, Monitor,
+    SalirSolicitado, Sesion, TipoSesion,
+};
+use crate::puertos::{Atajo, Notificador, SelectorArchivos};
 
 /// Cuánto se espera el turno al cerrar la app antes de saltarse la limpieza.
 const ESPERA_AL_SALIR: Duration = Duration::from_millis(300);
@@ -40,15 +45,22 @@ pub struct Estado {
     consultas: Consultas,
     aplicar: AplicarModo,
     terminar: TerminarSesion,
+    /// Compartido con el hilo trabajador del atajo.
+    restaurar: Arc<Restaurar>,
     recuperar: RecuperarSesion,
     jugar: IniciarJuego,
     gestionar: GestionarJuegos,
     /// Solo abre un diálogo: no toca `games.json` ni la sesión, así que no
     /// necesita caso de uso ni turno.
     selector: Arc<dyn SelectorArchivos + Send + Sync>,
-    /// Turno compartido con `jugar`, `detener`, `gestionar` y el hilo de
-    /// vigilancia.
+    /// Turno compartido con `jugar`, `detener`, `gestionar`, el hilo de
+    /// vigilancia y el del atajo.
     control: Arc<ControlSesion>,
+    notificador: Arc<dyn Notificador + Send + Sync>,
+    /// El atajo de emergencia, para pararlo al salir.
+    atajo: Mutex<Option<Arc<dyn Atajo + Send + Sync>>>,
+    /// Lo que respondió `Atajo::iniciar`.
+    atajo_registrado: AtomicBool,
 }
 
 impl Estado {
@@ -76,11 +88,90 @@ impl Estado {
             consultas: Consultas::new(pantalla.clone(), repo.clone(), juegos.clone()),
             aplicar: AplicarModo::new(pantalla.clone(), repo.clone()),
             terminar: TerminarSesion::new(pantalla.clone(), repo.clone()),
+            restaurar: Arc::new(Restaurar::new(
+                pantalla.clone(),
+                repo.clone(),
+                notificador.clone(),
+                control.clone(),
+            )),
             recuperar: RecuperarSesion::new(pantalla.clone(), repo.clone(), notificador.clone()),
+            notificador: notificador.clone(),
             jugar: IniciarJuego::new(puertos, control.clone(), tiempos),
             gestionar,
             selector,
             control,
+            atajo: Mutex::new(None),
+            atajo_registrado: AtomicBool::new(false),
+        }
+    }
+
+    /// Al arrancar (desde `setup`, después de `recuperar_al_arrancar`):
+    /// arranca el hilo trabajador y registra el atajo. Si no se puede, queda
+    /// en el registro técnico, `estado_atajo` dice `registrado: false` y la
+    /// app sigue normal.
+    pub fn iniciar_atajo(&self, atajo: Arc<dyn Atajo + Send + Sync>) {
+        let (aviso, avisos) = mpsc::sync_channel(1);
+        // El trabajador queda suelto: termina solo cuando el atajo suelta
+        // `aviso` (al pararlo, o enseguida si no se pudo registrar).
+        if let Err(error) =
+            TrabajadorAtajo::arrancar(self.restaurar.clone(), self.notificador.clone(), avisos)
+        {
+            registrar!("[atajo] no se pudo crear el hilo trabajador: {error}; sin atajo");
+            return;
+        }
+        let registrado = atajo.iniciar(aviso);
+        self.atajo_registrado.store(registrado, Ordering::Relaxed);
+        *self.atajo.lock().unwrap_or_else(PoisonError::into_inner) = Some(atajo);
+    }
+
+    /// Qué sesión hay ahora, leída **sin turno** (solo lee el archivo; no
+    /// espera a `jugar`). Para la X y la bandeja.
+    pub fn tipo_sesion(&self) -> TipoSesion {
+        TipoSesion::de(&self.consultas.estado_sesion())
+    }
+
+    /// "Detener" / "Restaurar pantalla" del menú de la bandeja. Vuelve a
+    /// mirar la sesión (con el turno) en vez de confiar en el texto del
+    /// menú. Si falla, evento `error` con el código.
+    pub fn accion_bandeja(&self) {
+        match self.restaurar.terminar(Origen::Bandeja) {
+            Ok(None) => registrar!("[bandeja] no hay sesión: no se hace nada"),
+            Ok(Some(_)) => registrar!("[bandeja] pantalla restaurada"),
+            Err(error) => {
+                registrar!("[bandeja] no se pudo restaurar: {error}");
+                self.notificador.emitir(Evento::Error(error));
+            }
+        }
+    }
+
+    /// "Salir" desde la bandeja. Con sesión emite `salir-solicitado` (React
+    /// confirma y llama a `salir`); quien llama muestra la ventana. Sin
+    /// sesión, hay que cerrar ya.
+    pub fn pedir_salir(&self) -> AccionSalir {
+        let accion = self.tipo_sesion().al_salir();
+        if accion == AccionSalir::Preguntar {
+            registrar!("[bandeja] Salir con una sesión activa: se pide confirmación");
+            self.notificador
+                .emitir(Evento::SalirSolicitado(SalirSolicitado {}));
+        }
+        accion
+    }
+
+    /// Lo que responde `estado_atajo`.
+    pub fn estado_atajo(&self) -> EstadoAtajo {
+        EstadoAtajo::new(self.atajo_registrado.load(Ordering::Relaxed))
+    }
+
+    /// Al cerrar (`RunEvent::Exit`, antes de `terminar_al_salir`): quita el
+    /// atajo y para su hilo.
+    pub fn detener_atajo(&self) {
+        let atajo = self
+            .atajo
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(atajo) = atajo {
+            atajo.detener();
         }
     }
 
@@ -92,7 +183,8 @@ impl Estado {
 
     /// Al cerrar (`RunEvent::Exit`), en un solo turno: corta la vigilancia
     /// (para que su hilo no intente restaurar mientras la app se cierra) y
-    /// `terminar()` de mejor esfuerzo, sin eventos. Si el turno sigue tomado
+    /// `terminar()` de mejor esfuerzo, sin eventos (con datos dañados también
+    /// hace la salida de emergencia). Si el turno sigue tomado
     /// tras `ESPERA_AL_SALIR`, se salta; lo que quede lo limpia
     /// `recuperar_al_arrancar` la próxima vez.
     pub fn terminar_al_salir(&self) {
@@ -129,17 +221,18 @@ pub async fn aplicar_modo(
         .con_turno(|_| estado.aplicar.ejecutar(&monitor_id, modo))
 }
 
+/// Responde la sesión inactiva. Sin evento, salvo con datos dañados
+/// (`modo-restaurado "sesion_danada"`). Si restaura bien, corta la
+/// vigilancia (si hay); con un error sigue, para que pueda terminar sola.
 #[tauri::command]
 pub async fn restaurar(estado: State<'_, Estado>) -> Result<Sesion, ErrorApp> {
-    // Si restaura bien, la vigilancia (si hay) ya no tiene nada que hacer.
-    // Con FALLO_RESTAURAR sigue, para que pueda terminar sola.
-    estado.control.con_turno(|turno| {
-        let resultado = estado.terminar.ejecutar();
-        if resultado.is_ok() {
-            turno.cortar_vigilancia();
-        }
-        resultado
-    })
+    estado.restaurar.ejecutar(Origen::Restaurar)
+}
+
+/// `{ registrado, combinacion: "Ctrl+Alt+Shift+R" }`. Sin errores.
+#[tauri::command]
+pub fn estado_atajo(estado: State<'_, Estado>) -> EstadoAtajo {
+    estado.estado_atajo()
 }
 
 #[tauri::command]
@@ -159,6 +252,15 @@ pub async fn guardar_juego(
     juego: JuegoEntrada,
 ) -> Result<Juego, ErrorApp> {
     estado.gestionar.guardar(&juego)
+}
+
+/// Cierra la app (responde `null`, sin errores). La limpieza es la de
+/// siempre al salir: se para el atajo y se termina la sesión, sin eventos.
+/// React lo llama después de confirmar un `salir-solicitado`.
+#[tauri::command]
+pub fn salir(app: AppHandle) {
+    registrar!("[salir] pedido por el frontend");
+    app.exit(0);
 }
 
 /// Responde `null` si se borró.
@@ -190,4 +292,272 @@ pub async fn jugar(estado: State<'_, Estado>, id: String) -> Result<Sesion, Erro
 #[tauri::command]
 pub async fn detener(estado: State<'_, Estado>) -> Result<Sesion, ErrorApp> {
     estado.jugar.detener()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::adaptadores::simulado::{
+        AtajoSimulado, LanzadorSimulado, NotificadorMemoria, PantallaSimulada, RepoJuegosMemoria,
+        RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
+    };
+    use crate::casos_uso::AplicarModo;
+    use crate::dominio::{Evento, Modo, Motivo};
+    use crate::puertos::{Pantalla, RepoSesion};
+
+    struct Entorno {
+        pantalla: Arc<PantallaSimulada>,
+        repo: Arc<RepoSesionMemoria>,
+        notificador: Arc<NotificadorMemoria>,
+        estado: Estado,
+    }
+
+    fn entorno() -> Entorno {
+        let pantalla = Arc::new(PantallaSimulada::new());
+        let repo = Arc::new(RepoSesionMemoria::default());
+        let notificador = Arc::new(NotificadorMemoria::default());
+        let estado = Estado::new(
+            PuertosJuego {
+                pantalla: pantalla.clone(),
+                repo: repo.clone(),
+                juegos: Arc::new(RepoJuegosMemoria::con_ejemplos()),
+                lanzador: Arc::new(LanzadorSimulado::new(&[])),
+                vigilante: Arc::new(VigilanteSimulado::new()),
+                notificador: notificador.clone(),
+            },
+            Arc::new(SelectorArchivosSimulado::new()),
+            TiemposVigilancia::default(),
+        );
+        Entorno {
+            pantalla,
+            repo,
+            notificador,
+            estado,
+        }
+    }
+
+    #[test]
+    fn terminar_al_salir_con_danado_hace_la_salida_sin_evento() {
+        let e = entorno();
+        e.repo.forzar_danado(true);
+        e.pantalla
+            .fijar_modo_actual(PantallaSimulada::ID_PRINCIPAL, Modo::new(1440, 1080, 60));
+
+        e.estado.terminar_al_salir();
+
+        assert_eq!(e.repo.apartados(), 1);
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert_eq!(
+            e.pantalla
+                .modo_actual(PantallaSimulada::ID_PRINCIPAL)
+                .unwrap(),
+            Modo::new(1920, 1080, 60)
+        );
+        assert!(e.notificador.eventos().is_empty());
+    }
+
+    #[test]
+    fn al_arrancar_si_no_se_puede_abrir_no_hay_salida() {
+        let e = entorno();
+        e.repo.forzar_datos_invalidos(true);
+
+        e.estado.recuperar_al_arrancar();
+
+        assert_eq!(e.pantalla.llamadas().registro, 0);
+        assert_eq!(e.repo.apartados(), 0);
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![crate::dominio::Evento::Error(ErrorApp::datos_invalidos())]
+        );
+    }
+
+    #[test]
+    fn sin_atajo_iniciado_estado_atajo_dice_no_registrado() {
+        let e = entorno();
+        assert_eq!(e.estado.estado_atajo(), EstadoAtajo::new(false));
+        e.estado.detener_atajo(); // no hace nada
+    }
+
+    #[test]
+    fn atajo_registrado_restaura_y_al_salir_se_para() {
+        let e = entorno();
+        let atajo = Arc::new(AtajoSimulado::new(true));
+        e.estado.iniciar_atajo(atajo.clone());
+        assert_eq!(
+            e.estado.estado_atajo(),
+            EstadoAtajo {
+                registrado: true,
+                combinacion: "Ctrl+Alt+Shift+R".into()
+            }
+        );
+        AplicarModo::new(e.pantalla.clone(), e.repo.clone())
+            .ejecutar(PantallaSimulada::ID_PRINCIPAL, Modo::new(1440, 1080, 60))
+            .unwrap();
+
+        assert!(atajo.pulsar());
+        assert!(
+            e.notificador
+                .esperar(Duration::from_secs(5), |ev| ev.len() == 1)
+        );
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![Evento::modo_restaurado(
+                Motivo::Atajo,
+                Modo::new(1920, 1080, 60)
+            )]
+        );
+
+        e.estado.detener_atajo();
+        assert!(!atajo.pulsar(), "parado: ya no avisa");
+    }
+
+    #[test]
+    fn registro_fallido_da_registrado_false_y_la_app_sigue() {
+        let e = entorno();
+        let atajo = Arc::new(AtajoSimulado::new(false));
+        e.estado.iniciar_atajo(atajo.clone());
+
+        assert!(!e.estado.estado_atajo().registrado);
+        assert!(!atajo.pulsar());
+        // Lo demás funciona igual.
+        AplicarModo::new(e.pantalla.clone(), e.repo.clone())
+            .ejecutar(PantallaSimulada::ID_PRINCIPAL, Modo::new(1440, 1080, 60))
+            .unwrap();
+        assert_eq!(
+            e.estado.restaurar.ejecutar(Origen::Restaurar).unwrap(),
+            Sesion::inactiva()
+        );
+        assert_eq!(
+            e.estado.consultas.estado_sesion().unwrap(),
+            Sesion::inactiva()
+        );
+        e.estado.detener_atajo();
+    }
+
+    // ---------- Bandeja, X y Salir ----------
+
+    fn guardar(e: &Entorno, juego: Option<&str>) {
+        let sesion = Sesion::nueva(
+            PantallaSimulada::ID_PRINCIPAL,
+            Modo::new(1920, 1080, 60),
+            Modo::new(1440, 1080, 60),
+            "2026-11-30T12:00:00Z".into(),
+        )
+        .con_juego(juego.map(String::from));
+        e.repo.guardar(&sesion).unwrap();
+        e.pantalla
+            .fijar_modo_actual(PantallaSimulada::ID_PRINCIPAL, Modo::new(1440, 1080, 60));
+    }
+
+    #[test]
+    fn tipo_sesion_para_la_x_y_el_menu() {
+        let e = entorno();
+        assert_eq!(e.estado.tipo_sesion(), TipoSesion::Ninguna);
+        assert!(!e.estado.tipo_sesion().ocultar_al_cerrar());
+
+        guardar(&e, Some("brawl"));
+        assert_eq!(e.estado.tipo_sesion(), TipoSesion::Juego);
+        assert!(e.estado.tipo_sesion().ocultar_al_cerrar());
+        assert_eq!(e.estado.tipo_sesion().item_bandeja().texto, "Detener");
+
+        let e = entorno();
+        guardar(&e, None);
+        assert_eq!(e.estado.tipo_sesion(), TipoSesion::Aplicar);
+        assert!(!e.estado.tipo_sesion().ocultar_al_cerrar());
+
+        let e = entorno();
+        e.repo.forzar_danado(true);
+        assert_eq!(e.estado.tipo_sesion(), TipoSesion::Danada);
+        assert!(!e.estado.tipo_sesion().ocultar_al_cerrar());
+    }
+
+    #[test]
+    fn tipo_sesion_no_espera_el_turno() {
+        let e = entorno();
+        guardar(&e, Some("brawl"));
+        let tipo = e.estado.control.con_turno(|_| e.estado.tipo_sesion());
+        assert_eq!(tipo, TipoSesion::Juego);
+    }
+
+    #[test]
+    fn accion_bandeja_con_juego_emite_detener_y_con_aplicar_restaurar() {
+        for (juego, motivo) in [(Some("brawl"), Motivo::Detener), (None, Motivo::Restaurar)] {
+            let e = entorno();
+            guardar(&e, juego);
+
+            e.estado.accion_bandeja();
+
+            assert_eq!(
+                e.notificador.eventos(),
+                vec![Evento::modo_restaurado(motivo, Modo::new(1920, 1080, 60))]
+            );
+            assert_eq!(e.estado.tipo_sesion(), TipoSesion::Ninguna);
+        }
+    }
+
+    #[test]
+    fn accion_bandeja_con_danado_emite_sesion_danada() {
+        let e = entorno();
+        e.repo.forzar_danado(true);
+
+        e.estado.accion_bandeja();
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![Evento::modo_restaurado(
+                Motivo::SesionDanada,
+                Modo::new(1920, 1080, 60)
+            )]
+        );
+    }
+
+    #[test]
+    fn accion_bandeja_si_falla_emite_error_con_el_codigo() {
+        let e = entorno();
+        guardar(&e, None);
+        e.pantalla.forzar_fallo_restaurar(true);
+
+        e.estado.accion_bandeja();
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![Evento::Error(ErrorApp::fallo_restaurar())]
+        );
+        assert_eq!(
+            e.estado.tipo_sesion(),
+            TipoSesion::Aplicar,
+            "la sesión sigue"
+        );
+    }
+
+    #[test]
+    fn accion_bandeja_sin_sesion_no_hace_nada() {
+        let e = entorno();
+        e.estado.accion_bandeja();
+        assert!(e.notificador.eventos().is_empty());
+        assert_eq!(e.pantalla.cambios(), 0);
+    }
+
+    #[test]
+    fn salir_con_sesion_emite_salir_solicitado_y_sin_sesion_sale_ya() {
+        let e = entorno();
+        assert_eq!(e.estado.pedir_salir(), AccionSalir::SalirYa);
+        assert!(e.notificador.eventos().is_empty());
+
+        for juego in [Some("brawl"), None] {
+            let e = entorno();
+            guardar(&e, juego);
+
+            assert_eq!(e.estado.pedir_salir(), AccionSalir::Preguntar);
+
+            assert_eq!(
+                e.notificador.eventos(),
+                vec![Evento::SalirSolicitado(SalirSolicitado {})]
+            );
+            assert!(
+                e.repo.leer().unwrap().unwrap().activa,
+                "pedir no termina nada"
+            );
+        }
+    }
 }

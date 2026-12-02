@@ -39,3 +39,27 @@ fn escribir_y_sincronizar(ruta: &Path, contenido: &[u8]) -> io::Result<()> {
     archivo.write_all(contenido)?;
     archivo.sync_all()
 }
+
+/// `<ruta>.dañado`, en la misma carpeta.
+pub(super) fn ruta_danada(ruta: &Path) -> PathBuf {
+    let mut nombre = OsString::from(ruta.as_os_str());
+    nombre.push(".dañado");
+    PathBuf::from(nombre)
+}
+
+/// Copia `bytes` a `<ruta>.dañado` solo si no existe o es distinta.
+/// `Ok(true)` si se escribió, `Ok(false)` si ya estaba igual.
+pub(super) fn copiar_danado(ruta: &Path, bytes: &[u8]) -> io::Result<bool> {
+    let copia = ruta_danada(ruta);
+    if fs::read(&copia).is_ok_and(|actual| actual == bytes) {
+        return Ok(false);
+    }
+    fs::write(&copia, bytes)?;
+    Ok(true)
+}
+
+/// Quita el BOM UTF-8 del principio, si lo hay (lo agregan algunos
+/// editores y PowerShell).
+pub(super) fn sin_bom(texto: &str) -> &str {
+    texto.strip_prefix('\u{feff}').unwrap_or(texto)
+}

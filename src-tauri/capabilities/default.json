@@ -1,10 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "Permisos de la ventana principal: escuchar y dejar de escuchar eventos, y abrir las herramientas de desarrollo con Ctrl+Shift+I.",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "core:window:allow-destroy"
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:webview:allow-internal-toggle-devtools"
   ]
 }

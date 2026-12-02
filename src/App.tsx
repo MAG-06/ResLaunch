@@ -6,6 +6,7 @@ import { BarraSesion } from "./componentes/BarraSesion";
 import { Confirmacion } from "./componentes/Confirmacion";
 import { SesionProvider } from "./contexto/SesionContext";
 import { detenerPideConfirmacion } from "./contexto/sesionReducer";
+import { useAtajo } from "./hooks/useAtajo";
 import { useJuegos } from "./hooks/useJuegos";
 import { useSesion } from "./hooks/useSesion";
 import type { Juego } from "./modelo/tipos";
@@ -26,6 +27,7 @@ type Vista = { tipo: "lista" } | { tipo: "editor"; juego: Juego | null };
 function Marco() {
   const sesion = useSesion();
   const juegos = useJuegos();
+  const atajo = useAtajo();
   const [vista, setVista] = useState<Vista>({ tipo: "lista" });
   const [confirmarDetener, setConfirmarDetener] = useState(false);
 
@@ -60,10 +62,12 @@ function Marco() {
       <BarraSesion
         sesion={sesion.sesion}
         estado={sesion.estado}
-        detectado={sesion.juego?.detectado ?? null}
+        detectado={sesion.juego?.detectado === true}
         nombreJuego={nombreJuego}
-        ultimoMotivo={sesion.ultimoMotivo}
+        ultimaRestauracion={sesion.ultimaRestauracion}
         error={sesion.error}
+        sesionIlegible={sesion.sesionIlegible}
+        atajo={atajo}
         onDetener={alDetener}
         onRestaurar={() => void sesion.restaurar()}
       />

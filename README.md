@@ -16,11 +16,14 @@ Aplicación de escritorio para Windows (Tauri 2 + React) que cambia la resoluci�
 - No se puede editar ni borrar el juego que se está jugando (`JUEGO_EN_USO`).
 - **Probar perfil** desde el editor: aplica el modo elegido para verlo antes de jugar; se vuelve atrás con Restaurar.
 - Barra de sesión siempre visible, con confirmaciones para no dejar el juego "cortado".
+- **Atajo de emergencia `Ctrl+Alt+Shift+R`:** restaura la pantalla desde cualquier lado (también dentro de un juego en pantalla completa), sin preguntar y sin cerrar el juego.
+- **Ícono en la bandeja del sistema**, siempre. Durante una sesión de juego, la X oculta la ventana en la bandeja en vez de cerrar la app.
+- Si `sesion.json` está dañado, la app vuelve la pantalla al modo de Windows en lugar de quedarse trabada (ver más abajo).
 
 **Todavía no:** portadas (cada juego muestra la inicial de su nombre).
 
-Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `jugar` y `detener`.
-Eventos: `sesion-iniciada`, `juego-detectado`, `juego-cerrado`, `modo-restaurado` y `error`.
+Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `estado_atajo`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `jugar`, `detener` y `salir`.
+Eventos: `sesion-iniciada`, `juego-detectado`, `juego-cerrado`, `modo-restaurado`, `error` y `salir-solicitado`.
 
 ## Requisitos
 
@@ -40,7 +43,8 @@ npm install
 Todo es falso y en memoria: pantalla, sesión, juegos, procesos y el diálogo para elegir el exe. **No toca la resolución real**, no escribe `sesion.json` ni `games.json` y no abre ningún programa ni ventana de Windows.
 
 - El monitor es un "Pantalla 1" falso a 1920x1080 @ 60 Hz con 1440x1080 disponible.
-- Trae dos juegos de ejemplo: "Juego de prueba", que "aparece" a los ~4 s y "se cierra" solo a los ~22 s, y "Juego sin exe", que da `EXE_NO_EXISTE` al jugar o al guardar.
+- El atajo de emergencia es falso: no se registra en Windows (`estado_atajo` dice que sí, pero no hay forma de pulsarlo). El ícono de la bandeja sí aparece.
+- Trae dos juegos de ejemplo: "Juego de prueba", que "aparece" a los ~4 s y "se cierra" solo a los ~20 s (la pantalla vuelve unos 2 s después), y "Juego sin exe", que da `EXE_NO_EXISTE` al jugar o al guardar.
 - **Buscar…** devuelve siempre `C:\Juegos\Demo\demo.exe` (la ruta del "Juego de prueba").
 - Los juegos que se crean o editan se pierden al cerrar la app.
 
@@ -64,7 +68,7 @@ Build portable (con consola al lado, donde se ven los mensajes del backend):
 npm run tauri build -- --debug --no-bundle
 ```
 
-El exe queda en `src-tauri\target\debug\reslaunch.exe`.
+El exe queda en `src-tauri\target\debug\reslaunch.exe`. En esta build, **Ctrl+Shift+I** abre las herramientas de desarrollo (consola).
 
 ## `games.json`
 
@@ -103,6 +107,17 @@ Se crea vacío la primera vez que la app lo necesita. La app lo escribe al crear
 - Cuando la app escribe el archivo, lo hace de forma atómica (un temporal en la misma carpeta que después se renombra) y con todos los campos de cada juego. Un archivo escrito a mano queda con los mismos juegos y valores, pero con otro formato: sin BOM, con todos los campos y sin campos extra.
 - Si el archivo no se puede leer (JSON roto o `version_esquema` distinta de 1), la app da `DATOS_INVALIDOS`, **no lo toca** (tampoco al guardar o borrar) y guarda una copia en `games.json.dañado`. Si un juego tiene datos inválidos (`id` vacío o repetido, `ruta_exe` vacía, `ancho`/`alto`/`hz` en 0), el error dice cuál es, y no se puede guardar ni borrar hasta corregirlo.
 
+## `sesion.json`
+
+Lo escribe la app cuando aplica un modo o abre un juego (el modo original, el aplicado y, cuando aparece el juego, su `pid`) y lo borra al restaurar. No hace falta tocarlo.
+
+Si está **dañado** (JSON roto, otra forma, o una sesión activa sin `monitor_id` o sin `modo_original`):
+
+- Mientras tanto, `estado_sesion`, aplicar, jugar, guardar y borrar juegos dan `DATOS_INVALIDOS` y no escriben nada.
+- Al arrancar la app, con **Restaurar**, **Detener**, el atajo, la bandeja o al cerrar la app, se hace una **salida de emergencia**: todos los monitores vuelven al modo guardado en Windows, se guarda una copia en `sesion.json.dañado` (solo si no existe o es distinta) y se borra `sesion.json`. El aviso es `modo-restaurado` con motivo `sesion_danada`, y en la consola queda "Se restauró la pantalla porque los datos de la sesión estaban dañados".
+- Si no se puede volver al modo de Windows, da `FALLO_RESTAURAR` y el archivo no se toca.
+- Si el archivo no se puede ni abrir (bloqueado por otro programa o sin permisos), no cuenta como dañado: sigue `DATOS_INVALIDOS` sin tocar nada.
+
 ## Uso
 
 ### Barra de sesión
@@ -112,14 +127,36 @@ Arriba de todo, siempre visible:
 - Muestra el estado: `Sin cambios`, `Aplicando…`, `Modo aplicado`, `Esperando el juego…`, `Jugando`, `Restaurando…` o `Error`.
 - Si hay una sesión activa, muestra el juego y el modo original guardado.
 - También muestra el último error, incluidos los que llegan solos, como `PROCESO_NO_DETECTADO` y `FALLO_RESTAURAR`.
-- En una sesión de juego aparece **Detener** (con el aviso "No cierres ResLaunch mientras juegas…"). Detener pregunta antes si el juego ya apareció o si no se sabe.
+- En una sesión de juego aparece **Detener** (con el aviso "No cierres ResLaunch mientras juegas…"). Detener pregunta antes solo si el juego ya apareció.
 - Después de **Probar perfil** aparece **Restaurar**.
-- Cerrar la ventana durante una sesión de juego pregunta "Cerrar igual" o "Cancelar".
+- Cuando la pantalla vuelve a la normal, dice por qué: el juego se cerró, Detener, el atajo, el ícono de la bandeja, un error o datos de la sesión dañados.
+- Abajo recuerda el atajo de emergencia ("Emergencia: Ctrl+Alt+Shift+R"), o avisa si no está disponible.
+- Si los datos de la sesión (`sesion.json`) están dañados, muestra el error y **Restaurar**: vuelve a la resolución configurada en Windows. Hasta entonces no se puede **Jugar** ni **Probar perfil**.
+- Al volver a la ventana, la barra se actualiza sola.
+
+### Atajo de emergencia: `Ctrl+Alt+Shift+R`
+
+Funciona aunque ResLaunch esté oculta o el juego esté en pantalla completa exclusiva:
+
+- Con una sesión de juego hace lo mismo que **Detener**: restaura la pantalla y deja de vigilar el juego. **No cierra el juego** (queda en la resolución normal, posiblemente cortado).
+- Después de **Probar perfil** hace lo mismo que **Restaurar**.
+- Sin sesión, no hace nada.
+- No pregunta. Apretarlo dos veces seguidas restaura una sola vez.
+- Si otra app ya usa esa combinación, ResLaunch funciona igual pero sin atajo (`estado_atajo` dice `registrado: false`).
+
+### Bandeja del sistema
+
+El ícono de ResLaunch está siempre en la bandeja (junto al reloj; puede estar dentro de la flechita de íconos ocultos).
+
+- **Clic** en el ícono: muestra la ventana.
+- **Clic derecho**: **Mostrar**, **Detener** (con un juego) o **Restaurar pantalla** (después de Probar perfil; sin sesión aparece deshabilitado) y **Salir**.
+- **Salir** sin sesión cierra la app. Con una sesión activa muestra la ventana y pregunta **Salir** / **Cancelar**. Con un juego avisa que el juego no se cierra y que, si está en pantalla completa, se puede ver cortado. Al salir, la pantalla se restaura; Cancelar no hace nada.
+- **La X durante una sesión de juego oculta la ventana** en la bandeja: la app sigue vigilando el juego y el atajo sigue activo. Sin una sesión de juego, la X cierra la app como siempre.
 
 ### Biblioteca
 
 - Cada juego muestra su inicial, el nombre, el perfil (`1440x1080 @ 144 · Principal`) y los botones **Jugar**, **Editar** y **Borrar**.
-- **Jugar** se deshabilita mientras hay cualquier sesión activa.
+- **Jugar** se deshabilita mientras hay cualquier sesión activa (o si los datos de la sesión están dañados, hasta darle Restaurar).
 - **Editar** y **Borrar** se deshabilitan en el juego que se está jugando. ResLaunch nunca cierra el juego: mientras siga abierto, la sesión sigue activa.
 - **Borrar** pregunta antes. Solo quita el juego de ResLaunch; no toca nada en el disco.
 - Si `games.json` está dañado, se muestra el error y no se puede agregar hasta corregirlo.
@@ -172,6 +209,10 @@ cargo test
 
 ```powershell
 cargo test --features simulado
+```
+
+```powershell
+cargo clippy --all-targets -- -D warnings
 ```
 
 ```powershell

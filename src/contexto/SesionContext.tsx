@@ -7,8 +7,11 @@
 // - Al montar: primero se pide la suscripción y después se lee `estado_sesion`.
 // - Después de `sesion-iniciada`, `juego-detectado`, `modo-restaurado`,
 //   `error` o una acción que falla, se vuelve a leer `estado_sesion` (y
-//   `marcaPantalla` avisa que se relea el modo).
-// - Mientras hay una sesión de juego, cerrar la ventana pide confirmación.
+//   `marcaPantalla` avisa que se relea el modo). También al volver a la
+//   ventana (foco), por si la sesión cambió sin avisar.
+// - La X la maneja Rust (con un juego oculta la ventana en la bandeja).
+// - "Salir" desde la bandeja con una sesión activa llega como
+//   `salir-solicitado`: se pregunta aquí y, si se confirma, se llama a `salir`.
 
 import {
   createContext,
@@ -29,15 +32,24 @@ import {
   escuchar,
   estadoSesion,
   jugar as jugarApi,
-  pedirConfirmacionAlCerrar,
   restaurar as restaurarApi,
+  salir as salirApi,
 } from "../modelo/api";
 import { normalizarError } from "../modelo/errores";
 import type { EstadoSesion, Modo, Sesion } from "../modelo/tipos";
 import { INICIAL, esSesionDeJuego, reducir, type EstadoReducer } from "./sesionReducer";
 
-const MENSAJE_CERRAR =
-  "ResLaunch está vigilando tu juego. Si lo cierras, el juego vuelve a la resolución normal y se puede ver cortado.";
+const SALIR_CON_JUEGO =
+  "Hay un juego en curso. Al salir, tu pantalla vuelve a la resolución normal y ResLaunch deja de vigilar el juego (el juego no se cierra). Si está en pantalla completa, se puede ver cortado.";
+const SALIR_CON_PRUEBA =
+  "Estás probando un perfil. Al salir, tu pantalla vuelve a la resolución normal.";
+const SALIR_SIN_SESION = "Se cerrará ResLaunch.";
+
+function mensajeSalir(sesion: Sesion | null): string {
+  if (esSesionDeJuego(sesion)) return SALIR_CON_JUEGO;
+  if (sesion?.activa === true) return SALIR_CON_PRUEBA;
+  return SALIR_SIN_SESION;
+}
 
 export interface VistaSesion extends EstadoReducer {
   /** Aplica `modo` a `monitorId` (sesión de "Aplicar"). `true` si salió bien. */
@@ -58,6 +70,10 @@ export function SesionProvider({ children }: { children: ReactNode }) {
   const enCurso = useRef(false);
   // Solo se aplica la respuesta de la lectura más nueva.
   const turno = useRef(0);
+
+  // Pregunta de "Salir" desde la bandeja. No se cierra sola si la sesión
+  // termina mientras está abierta: el usuario pidió salir.
+  const [salirPendiente, setSalirPendiente] = useState(false);
 
   const refrescar = useCallback(async () => {
     const mio = ++turno.current;
@@ -98,6 +114,12 @@ export function SesionProvider({ children }: { children: ReactNode }) {
           despachar({ tipo: "error-evento", error: p, enCurso: enCurso.current });
           void refrescar();
         }),
+      // El texto de la pregunta sale de la sesión que diga Rust ahora.
+      salirSolicitado: () =>
+        si(() => {
+          setSalirPendiente(true);
+          void refrescar();
+        }),
     });
     suscripcion.catch((e: unknown) =>
       si(() => despachar({ tipo: "accion-fallo", error: normalizarError(e) })),
@@ -110,6 +132,15 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         () => {},
       );
     };
+  }, [refrescar]);
+
+  // ---------- Relectura al volver a la ventana ----------
+  // Evento del DOM (no de Tauri). Usa el mismo turno que el resto: una
+  // respuesta vieja se descarta.
+  useEffect(() => {
+    const alEnfocar = () => void refrescar();
+    window.addEventListener("focus", alEnfocar);
+    return () => window.removeEventListener("focus", alEnfocar);
   }, [refrescar]);
 
   // ---------- Acciones ----------
@@ -143,52 +174,16 @@ export function SesionProvider({ children }: { children: ReactNode }) {
   const jugar = useCallback((id: string) => ejecutar("aplicando", () => jugarApi(id)), [ejecutar]);
   const detener = useCallback(() => ejecutar("restaurando", detenerApi), [ejecutar]);
 
-  // ---------- Confirmación al cerrar la ventana ----------
-  const [cierrePendiente, setCierrePendiente] = useState(false);
-  const responderCierre = useRef<((cerrar: boolean) => void) | null>(null);
-  const preguntaCierre = useRef<Promise<boolean> | null>(null);
-
-  const responder = useCallback((cerrar: boolean) => {
-    const resolver = responderCierre.current;
-    responderCierre.current = null;
-    preguntaCierre.current = null;
-    setCierrePendiente(false);
-    resolver?.(cerrar);
-  }, []);
-
-  const confirmarCierre = useCallback((): Promise<boolean> => {
-    // Si se aprieta la X dos veces, es la misma pregunta.
-    if (preguntaCierre.current) return preguntaCierre.current;
-    const pregunta = new Promise<boolean>((resolver) => {
-      responderCierre.current = resolver;
-    });
-    preguntaCierre.current = pregunta;
-    setCierrePendiente(true);
-    return pregunta;
-  }, []);
-
-  const deJuego = esSesionDeJuego(estado.sesion);
-  useEffect(() => {
-    if (!deJuego) return;
-    let activo = true;
-    const listener = pedirConfirmacionAlCerrar(confirmarCierre);
-    listener.then(
-      (quitar) => {
-        if (!activo) quitar();
-      },
-      (e: unknown) => console.error("[ventana] no se pudo vigilar el cierre:", e),
-    );
-    return () => {
-      activo = false;
-      void listener.then(
-        (quitar) => quitar(),
-        () => {},
-      );
-      // Terminó la sesión de juego con la pregunta abierta: ya no hace falta.
-      // La ventana queda abierta y el próximo cierre es normal.
-      responder(false);
-    };
-  }, [deJuego, confirmarCierre, responder]);
+  // ---------- Salir (desde la bandeja) ----------
+  const alConfirmarSalir = useCallback(async () => {
+    setSalirPendiente(false);
+    try {
+      await salirApi();
+    } catch (e) {
+      despachar({ tipo: "error-evento", error: normalizarError(e), enCurso: enCurso.current });
+      void refrescar();
+    }
+  }, [refrescar]);
 
   const valor = useMemo<VistaSesion>(
     () => ({ ...estado, aplicar, restaurar, jugar, detener }),
@@ -199,13 +194,13 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     <Contexto.Provider value={valor}>
       {children}
       <Confirmacion
-        abierta={cierrePendiente}
-        titulo="¿Cerrar ResLaunch?"
-        mensaje={MENSAJE_CERRAR}
-        textoConfirmar="Cerrar igual"
+        abierta={salirPendiente}
+        titulo="¿Salir de ResLaunch?"
+        mensaje={mensajeSalir(estado.sesion)}
+        textoConfirmar="Salir"
         textoCancelar="Cancelar"
-        onConfirmar={() => responder(true)}
-        onCancelar={() => responder(false)}
+        onConfirmar={() => void alConfirmarSalir()}
+        onCancelar={() => setSalirPendiente(false)}
       />
     </Contexto.Provider>
   );

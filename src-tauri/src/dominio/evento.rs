@@ -16,6 +16,7 @@ pub enum Evento {
     JuegoCerrado(JuegoCerrado),
     ModoRestaurado(ModoRestaurado),
     Error(ErrorApp),
+    SalirSolicitado(SalirSolicitado),
 }
 
 impl Evento {
@@ -27,6 +28,7 @@ impl Evento {
             Evento::JuegoCerrado(_) => "juego-cerrado",
             Evento::ModoRestaurado(_) => "modo-restaurado",
             Evento::Error(_) => "error",
+            Evento::SalirSolicitado(_) => "salir-solicitado",
         }
     }
 
@@ -53,6 +55,11 @@ pub struct JuegoCerrado {
     pub juego_id: String,
 }
 
+/// "Salir" desde la bandeja con una sesión activa: React tiene que
+/// confirmar y llamar a `salir`. Payload vacío (`{}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SalirSolicitado {}
+
 /// `modo` es el modo que quedó en el monitor después de restaurar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModoRestaurado {
@@ -68,6 +75,12 @@ pub enum Motivo {
     Detener,
     JuegoCerrado,
     Error,
+    /// `sesion.json` estaba dañado: se volvió al modo del registro.
+    SesionDanada,
+    /// Atajo de emergencia (`Ctrl+Alt+Shift+R`).
+    Atajo,
+    /// "Restaurar pantalla" desde la bandeja (sesión de "Aplicar").
+    Restaurar,
 }
 
 #[cfg(test)]
@@ -106,6 +119,10 @@ mod tests {
                 "modo-restaurado",
             ),
             (Evento::Error(ErrorApp::fallo_restaurar()), "error"),
+            (
+                Evento::SalirSolicitado(SalirSolicitado {}),
+                "salir-solicitado",
+            ),
         ];
         for (evento, nombre) in casos {
             assert_eq!(evento.nombre(), nombre);
@@ -134,6 +151,11 @@ mod tests {
             })
         );
 
+        assert_eq!(
+            serde_json::to_value(Evento::SalirSolicitado(SalirSolicitado {})).unwrap(),
+            json!({})
+        );
+
         let evento = Evento::Error(ErrorApp::fallo_restaurar());
         let valor = serde_json::to_value(&evento).unwrap();
         assert_eq!(valor["codigo"], "FALLO_RESTAURAR");
@@ -147,6 +169,9 @@ mod tests {
             Motivo::Detener,
             Motivo::JuegoCerrado,
             Motivo::Error,
+            Motivo::SesionDanada,
+            Motivo::Atajo,
+            Motivo::Restaurar,
         ]
         .iter()
         .map(|m| serde_json::to_value(m).unwrap())
@@ -157,7 +182,10 @@ mod tests {
                 json!("arranque"),
                 json!("detener"),
                 json!("juego_cerrado"),
-                json!("error")
+                json!("error"),
+                json!("sesion_danada"),
+                json!("atajo"),
+                json!("restaurar")
             ]
         );
     }

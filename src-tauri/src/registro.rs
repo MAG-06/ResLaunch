@@ -88,7 +88,7 @@ pub fn registrar(linea: String) {
 }
 
 /// En los tests: se guarda en memoria (para poder revisarlo) y se escribe
-/// con `eprintln!` para que el harness lo capture como siempre.
+/// con `eprintln!` para que `cargo test` lo capture como siempre.
 #[cfg(test)]
 pub fn registrar(linea: String) {
     eprintln!("{linea}");
@@ -128,17 +128,26 @@ mod tests {
 
     use super::*;
 
+    /// Red de seguridad para las esperas: los tests esperan por estado, esto
+    /// solo evita que un fallo deje el test colgado.
+    const TOPE: Duration = Duration::from_secs(10);
+
     /// Salida que se queda trabada (como la consola en "Seleccionar") hasta
-    /// que se le manda una señal, y guarda lo que se escribió.
+    /// que se le manda una señal, y guarda lo que se escribió. Avisa por
+    /// `trabo` cuando el hilo escritor ya está trabado en su primera escritura.
     struct SalidaTrabada {
         soltar: Receiver<()>,
+        trabo: Option<Sender<()>>,
         suelta: bool,
-        escrito: Arc<Mutex<Vec<u8>>>,
+        escrito: Escrito,
     }
 
     impl Write for SalidaTrabada {
         fn write(&mut self, datos: &[u8]) -> io::Result<usize> {
             if !self.suelta {
+                if let Some(trabo) = self.trabo.take() {
+                    let _ = trabo.send(());
+                }
                 let _ = self.soltar.recv();
                 self.suelta = true;
             }
@@ -150,19 +159,26 @@ mod tests {
         }
     }
 
-    fn trabada() -> (Sender<()>, Arc<Mutex<Vec<u8>>>, SalidaTrabada) {
+    /// Lo que la salida fue recibiendo.
+    type Escrito = Arc<Mutex<Vec<u8>>>;
+
+    /// (soltar, lo escrito, "ya se trabó", la salida).
+    fn trabada() -> (Sender<()>, Escrito, Receiver<()>, SalidaTrabada) {
         let (soltar_tx, soltar) = channel();
+        let (trabo_tx, trabo) = channel();
         let escrito = Arc::new(Mutex::new(Vec::new()));
         let salida = SalidaTrabada {
             soltar,
+            trabo: Some(trabo_tx),
             suelta: false,
             escrito: escrito.clone(),
         };
-        (soltar_tx, escrito, salida)
+        (soltar_tx, escrito, trabo, salida)
     }
 
+    /// Espera hasta que lo escrito contenga `texto` (o pase [`TOPE`]).
     fn esperar_texto(escrito: &Mutex<Vec<u8>>, texto: &str) -> String {
-        let limite = Instant::now() + Duration::from_secs(5);
+        let limite = Instant::now() + TOPE;
         loop {
             let actual = String::from_utf8(escrito.lock().unwrap().clone()).unwrap();
             if actual.contains(texto) || Instant::now() > limite {
@@ -174,39 +190,51 @@ mod tests {
 
     #[test]
     fn con_la_salida_trabada_escribir_no_bloquea_y_descarta_lo_que_no_entra() {
-        let (soltar, escrito, salida) = trabada();
+        let (soltar, escrito, trabo, salida) = trabada();
         let registro = Registro::nuevo(4, salida);
 
+        // 1. El hilo toma la primera línea y se traba escribiéndola: a partir
+        //    de aquí la cola está vacía y nadie la vacía.
+        registro.escribir("linea 0".into());
+        trabo
+            .recv_timeout(TOPE)
+            .expect("el hilo escritor no llegó a escribir");
+
+        // 2. Con el hilo trabado: entran 4 (la capacidad) y las otras 95 se
+        //    descartan y se cuentan. Ninguna espera (si `escribir` esperara,
+        //    el test se quedaría aquí: el hilo no se suelta hasta el paso 3).
         let inicio = Instant::now();
-        for n in 0..100 {
+        for n in 1..100 {
             registro.escribir(format!("linea {n}"));
         }
         assert!(
-            inicio.elapsed() < Duration::from_secs(1),
-            "100 líneas con la consola trabada no esperan"
+            inicio.elapsed() < TOPE,
+            "99 líneas con la consola trabada no esperan"
         );
+        assert_eq!(registro.perdidas.load(Ordering::Relaxed), 95);
 
+        // 3. Al soltar: sale la línea que estaba escribiendo, el aviso de las
+        //    perdidas y las 4 que entraron, en orden.
         soltar.send(()).unwrap();
-        let texto = esperar_texto(&escrito, "se perdieron");
-        assert!(texto.contains("se perdieron"), "{texto}");
-        // Ya se liberó lugar en la cola: lo nuevo entra.
-        registro.escribir("despues".into());
-        let texto = esperar_texto(&escrito, "despues");
+        let texto = esperar_texto(&escrito, "linea 4\n");
+        assert_eq!(
+            texto,
+            "linea 0\n\
+             [registro] se perdieron 95 líneas (consola trabada)\n\
+             linea 1\nlinea 2\nlinea 3\nlinea 4\n"
+        );
+        assert_eq!(registro.perdidas.load(Ordering::Relaxed), 0);
 
-        assert!(texto.contains("linea 0\n"), "{texto}");
-        assert!(texto.ends_with("despues\n"), "{texto}");
-        // Las que entraron salen en orden.
-        let numeros: Vec<u32> = texto
-            .lines()
-            .filter_map(|l| l.strip_prefix("linea "))
-            .map(|n| n.parse().unwrap())
-            .collect();
-        assert!(numeros.windows(2).all(|par| par[0] < par[1]), "{numeros:?}");
+        // 4. La cola quedó vacía: lo nuevo entra y sale.
+        registro.escribir("despues".into());
+        let texto = esperar_texto(&escrito, "despues\n");
+        assert!(texto.ends_with("linea 4\ndespues\n"), "{texto}");
+        assert_eq!(registro.perdidas.load(Ordering::Relaxed), 0);
     }
 
     #[test]
     fn sin_trabas_escribe_todo_en_orden() {
-        let (soltar, escrito, salida) = trabada();
+        let (soltar, escrito, _trabo, salida) = trabada();
         soltar.send(()).unwrap();
         let registro = Registro::nuevo(64, salida);
         for n in 0..10 {

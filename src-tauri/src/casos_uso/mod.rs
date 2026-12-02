@@ -2,9 +2,11 @@
 //! nunca un adaptador concreto.
 
 pub mod aplicar_modo;
+pub mod atajo;
 pub mod gestionar_juegos;
 pub mod iniciar_juego;
 pub mod recuperar_sesion;
+pub mod restaurar;
 pub mod terminar_sesion;
 
 use std::collections::BTreeSet;
@@ -14,10 +16,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use aplicar_modo::AplicarModo;
+pub use atajo::TrabajadorAtajo;
 pub use gestionar_juegos::GestionarJuegos;
 pub use iniciar_juego::{IniciarJuego, PuertosJuego, TiemposVigilancia};
 pub use recuperar_sesion::RecuperarSesion;
-pub use terminar_sesion::TerminarSesion;
+pub use restaurar::{Origen, Restaurar};
+pub use terminar_sesion::{Fin, TerminarSesion};
 
 use crate::dominio::{ErrorApp, Juego, Modo, Monitor, Sesion};
 use crate::puertos::{Pantalla, RepoJuegos, RepoSesion};
@@ -299,6 +303,24 @@ mod tests {
         assert!(vieja.esperar(Duration::from_secs(5)));
         assert!(!control.con_turno(|t| t.es_vigente(&vieja)));
         assert!(control.con_turno(|t| t.es_vigente(&nueva)));
+    }
+
+    #[test]
+    fn estado_sesion_con_danado_o_activa_incompleta_da_datos_invalidos() {
+        let (c, repo) = consultas();
+        let mut incompleta = Sesion::nueva(
+            PantallaSimulada::ID_PRINCIPAL,
+            Modo::new(1920, 1080, 60),
+            Modo::new(1440, 1080, 60),
+            "2026-11-28T14:05:00Z".to_string(),
+        );
+        incompleta.modo_original = None;
+        repo.guardar(&incompleta).unwrap();
+        assert!(c.estado_sesion().unwrap_err().es(ErrorApp::DATOS_INVALIDOS));
+
+        let (c, repo) = consultas();
+        repo.forzar_danado(true);
+        assert!(c.estado_sesion().unwrap_err().es(ErrorApp::DATOS_INVALIDOS));
     }
 
     #[test]

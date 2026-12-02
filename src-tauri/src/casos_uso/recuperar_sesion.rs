@@ -2,7 +2,8 @@
 //! mataron), se termina con la misma lógica de [`TerminarSesion`].
 //!
 //! - Sin sesión → no hace nada ni emite.
-//! - Bien → `modo-restaurado { motivo: "arranque" }`.
+//! - Bien → `modo-restaurado { motivo: "arranque" }`; si los datos estaban
+//!   dañados (salida de emergencia) → `motivo: "sesion_danada"`.
 //! - Mal → evento `error` con el código real (`FALLO_RESTAURAR`,
 //!   `DATOS_INVALIDOS`, …) y la sesión se queda.
 //!
@@ -32,23 +33,28 @@ impl RecuperarSesion {
         }
     }
 
-    /// Devuelve lo mismo que [`TerminarSesion::terminar`] (para el log); los
+    /// Devuelve el modo que quedó, si se terminó algo (para el log); los
     /// avisos al frontend ya salieron por el `Notificador`.
     pub fn ejecutar(&self) -> Result<Option<Modo>, ErrorApp> {
         let resultado = self.terminar.terminar();
         match &resultado {
             Ok(None) => {}
-            Ok(Some(modo)) => {
+            Ok(Some(fin)) => {
                 registrar!("[recuperar_sesion] se terminó una sesión vieja al arrancar");
+                let motivo = if fin.por_danado {
+                    Motivo::SesionDanada
+                } else {
+                    Motivo::Arranque
+                };
                 self.notificador
-                    .emitir(Evento::modo_restaurado(Motivo::Arranque, *modo));
+                    .emitir(Evento::modo_restaurado(motivo, fin.modo));
             }
             Err(error) => {
                 registrar!("[recuperar_sesion] no se pudo terminar la sesión vieja: {error}");
                 self.notificador.emitir(Evento::Error(error.clone()));
             }
         }
-        resultado
+        resultado.map(|fin| fin.map(|f| f.modo))
     }
 }
 
@@ -158,6 +164,40 @@ mod tests {
         assert_eq!(
             e.notificador.eventos(),
             vec![Evento::Error(ErrorApp::datos_invalidos())]
+        );
+        // "No se puede abrir" no es dañado: sin salida ni copia.
+        assert_eq!(e.pantalla.llamadas().registro, 0);
+        assert_eq!(e.repo.apartados(), 0);
+    }
+
+    #[test]
+    fn con_datos_danados_hace_la_salida_y_emite_sesion_danada() {
+        let e = entorno();
+        e.repo.forzar_danado(true);
+        e.pantalla.fijar_modo_actual(ID, ESTIRADO);
+
+        assert_eq!(e.caso.ejecutar().unwrap(), Some(ORIGINAL));
+
+        assert_eq!(e.pantalla.modo_actual(ID).unwrap(), ORIGINAL);
+        assert_eq!(e.repo.apartados(), 1);
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![Evento::modo_restaurado(Motivo::SesionDanada, ORIGINAL)]
+        );
+    }
+
+    #[test]
+    fn con_datos_danados_y_fallo_del_registro_emite_fallo_restaurar() {
+        let e = entorno();
+        e.repo.forzar_danado(true);
+        e.pantalla.forzar_fallo_registro(true);
+
+        assert!(e.caso.ejecutar().unwrap_err().es(ErrorApp::FALLO_RESTAURAR));
+        assert_eq!(e.repo.apartados(), 0);
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![Evento::Error(ErrorApp::fallo_restaurar())]
         );
     }
 

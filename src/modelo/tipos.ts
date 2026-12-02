@@ -22,6 +22,18 @@ export interface Sesion {
   modo_aplicado: Modo | null;
   /** ISO 8601 (UTC). */
   iniciada: string | null;
+  /**
+   * Proceso del juego: `null` hasta que se detecta (y siempre en una sesión
+   * de "Aplicar"). Si el juego se relanza, cambia.
+   */
+  pid: number | null;
+}
+
+/** Lo que responde `estado_atajo`. */
+export interface EstadoAtajo {
+  registrado: boolean;
+  /** Para mostrar, p. ej. `"Ctrl+Alt+Shift+R"`. */
+  combinacion: string;
 }
 
 /**
@@ -115,10 +127,21 @@ export interface JuegoCerrado {
   juego_id: string;
 }
 
-/**
- * `modo-restaurado`. `motivo`: `juego_cerrado`, `detener`, `arranque` o
- * `error`. Es `string` porque la lista no es cerrada.
- */
+/** Motivos conocidos de `modo-restaurado` (pueden llegar otros). */
+export const MOTIVOS = {
+  JUEGO_CERRADO: "juego_cerrado",
+  DETENER: "detener",
+  ARRANQUE: "arranque",
+  ERROR: "error",
+  /** El atajo de emergencia. */
+  ATAJO: "atajo",
+  /** "Restaurar pantalla" desde la bandeja. */
+  RESTAURAR: "restaurar",
+  /** Los datos de la sesión estaban dañados: se volvió al modo de Windows. */
+  SESION_DANADA: "sesion_danada",
+} as const;
+
+/** `modo-restaurado`. `motivo` es `string` porque la lista no es cerrada (ver `MOTIVOS`). */
 export interface ModoRestaurado {
   motivo: string;
   modo: Modo;
@@ -131,4 +154,6 @@ export interface Manejadores {
   juegoCerrado: (p: JuegoCerrado) => void;
   modoRestaurado: (p: ModoRestaurado) => void;
   error: (p: ErrorApp) => void;
+  /** "Salir" desde la bandeja con una sesión activa: hay que confirmar y llamar a `salir`. */
+  salirSolicitado: () => void;
 }

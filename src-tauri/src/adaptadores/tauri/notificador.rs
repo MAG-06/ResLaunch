@@ -1,5 +1,6 @@
 //! `Notificador` sobre los eventos de Tauri (`AppHandle::emit`).
-//! Junto con `comandos.rs` y `lib.rs`, es lo único que conoce Tauri.
+//! Junto con `bandeja.rs`, `comandos.rs` y `lib.rs`, es lo único que conoce
+//! Tauri.
 
 use ::tauri::{AppHandle, Emitter};
 

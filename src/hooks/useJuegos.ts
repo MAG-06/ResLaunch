@@ -16,7 +16,6 @@ export interface EstadoJuegos {
   cargando: boolean;
   /** P. ej. `DATOS_INVALIDOS` si `games.json` está dañado: se muestra `mensaje`. */
   error: ErrorApp | null;
-  recargar: () => Promise<void>;
   /** Crea (sin `id`) o edita. El error vuelve al que llamó (para mostrarlo por campo). */
   guardar: (juego: JuegoEntrada) => Promise<Resultado<Juego>>;
   borrar: (id: string) => Promise<Resultado<null>>;
@@ -78,7 +77,7 @@ export function useJuegos(): EstadoJuegos {
     [recargar],
   );
 
-  return { juegos, cargando, error, recargar, guardar, borrar };
+  return { juegos, cargando, error, guardar, borrar };
 }
 
 export interface EstadoElegirExe {

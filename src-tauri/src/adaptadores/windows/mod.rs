@@ -1,11 +1,13 @@
 //! Adaptadores reales de Windows. Ningún test llama a la WinAPI: solo se
 //! prueban las funciones puras.
 
+mod atajo;
 mod lanzador;
 mod pantalla;
 mod selector_archivos;
 mod vigilante;
 
+pub use atajo::AtajoWindows;
 pub use lanzador::LanzadorWindows;
 pub use pantalla::PantallaWindows;
 pub use selector_archivos::SelectorArchivosWindows;

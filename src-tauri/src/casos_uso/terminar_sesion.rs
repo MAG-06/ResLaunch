@@ -7,11 +7,39 @@
 //! 3. Si no: mismo monitor → `modo_original` (y, si falla, el registro);
 //!    principal por caída → **solo** el modo del registro.
 //! 4. Si falla → `FALLO_RESTAURAR` y la sesión se queda. Si sale bien → se borra.
+//!
+//! Paso 0, salida de emergencia: si lo guardado está dañado (JSON roto, otra
+//! forma o una sesión activa sin `monitor_id` o sin `modo_original`), todos
+//! los monitores vuelven al modo del registro, se aparta el archivo (copia
+//! `.dañado` + borrar) y el resultado lleva `por_danado`. Si algún monitor
+//! falla → `FALLO_RESTAURAR` y el archivo queda quieto. Si el archivo no se
+//! puede ni abrir → `DATOS_INVALIDOS`, sin tocar nada.
 
 use std::sync::Arc;
 
-use crate::dominio::{ErrorApp, Modo, Sesion};
+use crate::dominio::{ErrorApp, LecturaSesion, Modo, Sesion};
 use crate::puertos::{Pantalla, RepoSesion};
+
+/// Cómo terminó una sesión.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fin {
+    /// El modo que quedó en el monitor destino (con `por_danado`, el principal).
+    pub modo: Modo,
+    /// `true` si fue la salida de emergencia por datos dañados.
+    pub por_danado: bool,
+    /// `true` si era una sesión de juego (con `juego_id`).
+    pub de_juego: bool,
+}
+
+impl Fin {
+    fn normal(modo: Modo, sesion: &Sesion) -> Self {
+        Self {
+            modo,
+            por_danado: false,
+            de_juego: sesion.juego_id.is_some(),
+        }
+    }
+}
 
 pub struct TerminarSesion {
     pantalla: Arc<dyn Pantalla + Send + Sync>,
@@ -32,14 +60,16 @@ impl TerminarSesion {
         self.terminar().map(|_| Sesion::inactiva())
     }
 
-    /// Idempotente. `Ok(None)` si no había sesión activa; `Ok(Some(modo))`
-    /// con el modo que quedó en el monitor destino.
+    /// Idempotente. `Ok(None)` si no había sesión activa; `Ok(Some(fin))`
+    /// con el modo que quedó y si fue por datos dañados.
     ///
     /// Errores: `FALLO_RESTAURAR` (la sesión NO se borra, para reintentar),
-    /// y de la sesión `DATOS_INVALIDOS` / `FALLO_GUARDAR`.
-    pub fn terminar(&self) -> Result<Option<Modo>, ErrorApp> {
-        let Some(sesion) = self.repo.leer()? else {
-            return Ok(None);
+    /// y de la sesión `DATOS_INVALIDOS` (no se puede abrir) / `FALLO_GUARDAR`.
+    pub fn terminar(&self) -> Result<Option<Fin>, ErrorApp> {
+        let sesion = match self.repo.revisar()? {
+            LecturaSesion::Nada => return Ok(None),
+            LecturaSesion::Danada => return self.salida_de_emergencia().map(Some),
+            LecturaSesion::Sesion(sesion) => sesion,
         };
         if !sesion.activa {
             return Ok(None);
@@ -75,7 +105,7 @@ impl TerminarSesion {
         // 2. Ya está como antes: solo borrar.
         if destino.modo_actual == original {
             self.repo.borrar()?;
-            return Ok(Some(original));
+            return Ok(Some(Fin::normal(original, &sesion)));
         }
 
         // 3. Restaurar.
@@ -104,7 +134,55 @@ impl TerminarSesion {
                 original
             });
         self.repo.borrar()?;
-        Ok(Some(modo))
+        Ok(Some(Fin::normal(modo, &sesion)))
+    }
+
+    /// Paso 0: todos los monitores al modo del registro → apartar lo dañado.
+    fn salida_de_emergencia(&self) -> Result<Fin, ErrorApp> {
+        let monitores = self.pantalla.monitores();
+        let Some(principal) = monitores
+            .iter()
+            .find(|m| m.principal)
+            .or_else(|| monitores.first())
+        else {
+            registrar!("[terminar_sesion] sesión dañada y no hay ningún monitor");
+            return Err(ErrorApp::fallo_restaurar());
+        };
+
+        // Se intenta en todos aunque alguno falle.
+        let mut fallo = false;
+        for monitor in &monitores {
+            if let Err(error) = self.pantalla.volver_al_registro(&monitor.id) {
+                registrar!(
+                    "[terminar_sesion] sesión dañada: falló el registro en {}: {error}",
+                    monitor.id
+                );
+                fallo = true;
+            }
+        }
+        if fallo {
+            return Err(ErrorApp::fallo_restaurar());
+        }
+
+        let modo = self
+            .pantalla
+            .modo_actual(&principal.id)
+            .unwrap_or_else(|error| {
+                registrar!(
+                    "[terminar_sesion] no se pudo leer el modo final de {}: {error}",
+                    principal.id
+                );
+                principal.modo_actual
+            });
+        self.repo.apartar_danado()?;
+        registrar!(
+            "[terminar_sesion] Se restauró la pantalla porque los datos de la sesión estaban dañados"
+        );
+        Ok(Fin {
+            modo,
+            por_danado: true,
+            de_juego: false,
+        })
     }
 }
 
@@ -177,7 +255,10 @@ mod tests {
         let e = entorno();
         e.aplicar.ejecutar(ID, ESTIRADO).unwrap();
 
-        assert_eq!(e.terminar.terminar().unwrap(), Some(ORIGINAL));
+        assert_eq!(
+            e.terminar.terminar().unwrap().map(|f| f.modo),
+            Some(ORIGINAL)
+        );
 
         assert_eq!(e.pantalla.modo_actual(ID).unwrap(), ORIGINAL);
         assert_eq!(e.repo.leer().unwrap(), None);
@@ -229,18 +310,142 @@ mod tests {
         assert!(e.aplicar.ejecutar(ID, Modo::new(1280, 720, 60)).is_ok());
     }
 
-    #[test]
-    fn sesion_activa_incompleta_da_datos_invalidos_y_no_se_borra() {
-        let e = entorno();
+    // ---------- Salida de emergencia (datos dañados) ----------
+
+    /// Las cuatro formas de dañado: JSON roto, otra forma (las dos como
+    /// `forzar_danado`), sin `monitor_id` y sin `modo_original`.
+    fn danar(e: &Entorno, forma: usize) {
         let mut rota = Sesion::nueva(ID, ORIGINAL, ESTIRADO, "2026-11-28T14:05:00Z".into());
-        rota.modo_original = None;
-        e.repo.guardar(&rota).unwrap();
+        match forma {
+            0 | 1 => e.repo.forzar_danado(true),
+            2 => {
+                rota.monitor_id = None;
+                e.repo.guardar(&rota).unwrap();
+            }
+            _ => {
+                rota.modo_original = None;
+                e.repo.guardar(&rota).unwrap();
+            }
+        }
+    }
 
-        let error = e.terminar.ejecutar().unwrap_err();
+    #[test]
+    fn cada_forma_de_danado_vuelve_al_registro_en_todos_y_aparta() {
+        for forma in 0..4 {
+            let e = entorno();
+            let secundario = Modo::new(1280, 1024, 60);
+            e.pantalla
+                .agregar_monitor(SECUNDARIO, secundario, vec![secundario]);
+            e.pantalla.fijar_modo_actual(ID, ESTIRADO);
+            danar(&e, forma);
 
-        assert!(error.es(ErrorApp::DATOS_INVALIDOS));
-        assert_eq!(e.repo.leer().unwrap(), Some(rota));
+            let fin = e.terminar.terminar().unwrap().unwrap();
+
+            assert_eq!(
+                fin,
+                Fin {
+                    modo: ORIGINAL,
+                    por_danado: true,
+                    de_juego: false
+                },
+                "forma {forma}"
+            );
+            assert_eq!(
+                e.pantalla.llamadas(),
+                Llamadas {
+                    aplicar: 0,
+                    restaurar: 0,
+                    registro: 2
+                },
+                "un registro por monitor, nunca restaurar con modo_original"
+            );
+            assert_eq!(e.pantalla.modo_actual(ID).unwrap(), ORIGINAL);
+            assert_eq!(e.repo.apartados(), 1);
+            assert_eq!(e.repo.leer().unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn danado_y_ejecutar_responde_la_sesion_inactiva() {
+        let e = entorno();
+        danar(&e, 0);
+        assert_eq!(e.terminar.ejecutar().unwrap(), Sesion::inactiva());
+        assert_eq!(e.terminar.terminar().unwrap(), None, "ya no queda nada");
+    }
+
+    #[test]
+    fn danado_y_falla_el_registro_da_fallo_restaurar_sin_apartar() {
+        let e = entorno();
+        let secundario = Modo::new(1280, 1024, 60);
+        e.pantalla
+            .agregar_monitor(SECUNDARIO, secundario, vec![secundario]);
+        danar(&e, 3);
+        e.pantalla.forzar_fallo_registro(true);
+
+        let error = e.terminar.terminar().unwrap_err();
+
+        assert!(error.es(ErrorApp::FALLO_RESTAURAR));
+        assert_eq!(e.pantalla.llamadas().registro, 2, "se intenta en todos");
+        assert_eq!(e.repo.apartados(), 0, "el archivo queda quieto");
+        assert_eq!(e.repo.revisar().unwrap(), LecturaSesion::Danada);
+    }
+
+    #[test]
+    fn danado_sin_monitores_da_fallo_restaurar() {
+        let e = entorno();
+        danar(&e, 0);
+        e.pantalla.quitar_monitor(ID);
+
+        assert!(
+            e.terminar
+                .terminar()
+                .unwrap_err()
+                .es(ErrorApp::FALLO_RESTAURAR)
+        );
+        assert_eq!(e.repo.apartados(), 0);
+    }
+
+    #[test]
+    fn danado_y_no_se_puede_apartar_da_fallo_guardar() {
+        let e = entorno();
+        danar(&e, 0);
+        e.repo.forzar_fallo_guardar(true);
+
+        assert!(
+            e.terminar
+                .terminar()
+                .unwrap_err()
+                .es(ErrorApp::FALLO_GUARDAR)
+        );
+    }
+
+    #[test]
+    fn si_no_se_puede_abrir_da_datos_invalidos_sin_tocar_nada() {
+        let e = entorno();
+        e.repo.forzar_datos_invalidos(true);
+
+        assert!(
+            e.terminar
+                .terminar()
+                .unwrap_err()
+                .es(ErrorApp::DATOS_INVALIDOS)
+        );
         assert_eq!(e.pantalla.llamadas(), SIN_LLAMADAS);
+        assert_eq!(e.repo.apartados(), 0);
+    }
+
+    #[test]
+    fn una_sesion_sin_pid_termina_normal() {
+        let e = entorno();
+        let sesion = sesion_vieja(&e, ID, ORIGINAL, ESTIRADO);
+        assert_eq!(sesion.pid, None);
+        e.pantalla.fijar_modo_actual(ID, ESTIRADO);
+
+        let fin = e.terminar.terminar().unwrap().unwrap();
+
+        assert!(!fin.por_danado);
+        assert_eq!(e.repo.apartados(), 0);
+        assert_eq!(e.pantalla.llamadas().registro, 0);
     }
 
     // ---------- Al arrancar, o con el monitor de la sesión que ya no existe ----------
@@ -253,7 +458,10 @@ mod tests {
         e.pantalla.fijar_modo_actual(ID, ORIGINAL);
         let antes = e.pantalla.llamadas();
 
-        assert_eq!(e.terminar.terminar().unwrap(), Some(ORIGINAL));
+        assert_eq!(
+            e.terminar.terminar().unwrap().map(|f| f.modo),
+            Some(ORIGINAL)
+        );
 
         assert_eq!(e.repo.leer().unwrap(), None);
         assert_eq!(llamadas_desde(&e, antes), SIN_LLAMADAS);
@@ -267,7 +475,10 @@ mod tests {
         e.pantalla.cambiar_device_name(ID, DISPLAY7);
         let antes = e.pantalla.llamadas();
 
-        assert_eq!(e.terminar.terminar().unwrap(), Some(ORIGINAL));
+        assert_eq!(
+            e.terminar.terminar().unwrap().map(|f| f.modo),
+            Some(ORIGINAL)
+        );
 
         assert_eq!(
             llamadas_desde(&e, antes),
@@ -288,7 +499,10 @@ mod tests {
         sesion_vieja(&e, ID, ORIGINAL, ESTIRADO);
         e.pantalla.cambiar_device_name(ID, DISPLAY7); // ya está en 1920x1080@60
 
-        assert_eq!(e.terminar.terminar().unwrap(), Some(ORIGINAL));
+        assert_eq!(
+            e.terminar.terminar().unwrap().map(|f| f.modo),
+            Some(ORIGINAL)
+        );
 
         assert_eq!(e.pantalla.llamadas(), SIN_LLAMADAS, "no se llamó a aplicar");
         assert_eq!(e.repo.leer().unwrap(), None);
@@ -311,7 +525,10 @@ mod tests {
         e.pantalla.quitar_monitor(SECUNDARIO);
         let antes = e.pantalla.llamadas();
 
-        assert_eq!(e.terminar.terminar().unwrap(), Some(ORIGINAL));
+        assert_eq!(
+            e.terminar.terminar().unwrap().map(|f| f.modo),
+            Some(ORIGINAL)
+        );
 
         let llamadas = llamadas_desde(&e, antes);
         assert_eq!(llamadas.restaurar, 0, "no se restaura con modo_original");
