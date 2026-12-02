@@ -476,6 +476,28 @@ mod tests {
     }
 
     #[test]
+    fn sesion_danada_o_activa_incompleta_da_datos_invalidos_sin_escribir() {
+        for forma in 0..2 {
+            let p = prueba();
+            if forma == 0 {
+                p.sesion.forzar_danado(true);
+            } else {
+                let mut incompleta = sesion_de(Some(RepoJuegosMemoria::ID_SIN_EXE));
+                incompleta.monitor_id = None;
+                p.sesion.guardar(&incompleta).unwrap();
+            }
+            for error in [
+                p.gestionar.guardar(&entrada()).unwrap_err(),
+                p.gestionar.guardar(&editar(DEMO)).unwrap_err(),
+                p.gestionar.borrar(DEMO).unwrap_err(),
+            ] {
+                assert!(error.es(ErrorApp::DATOS_INVALIDOS), "{error}");
+            }
+            assert_eq!(p.juegos.escrituras(), 0);
+        }
+    }
+
+    #[test]
     fn fallo_al_escribir_da_fallo_guardar_y_la_lista_queda_igual() {
         let p = prueba();
         let antes = p.juegos.listar().unwrap();

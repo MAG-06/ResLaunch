@@ -248,6 +248,41 @@ mod tests {
     }
 
     #[test]
+    fn sesion_danada_o_activa_incompleta_da_datos_invalidos_no_sesion_activa() {
+        for forma in 0..3 {
+            let e = entorno();
+            let mut incompleta =
+                Sesion::nueva(ID, ORIGINAL, ESTIRADO, "2026-11-28T14:05:00Z".into());
+            match forma {
+                0 => e.repo.forzar_danado(true),
+                1 => {
+                    incompleta.monitor_id = None;
+                    e.repo.guardar(&incompleta).unwrap();
+                }
+                _ => {
+                    incompleta.modo_original = None;
+                    e.repo.guardar(&incompleta).unwrap();
+                }
+            }
+
+            let error = e.caso.ejecutar(ID, ESTIRADO).unwrap_err();
+
+            assert!(
+                error.es(ErrorApp::DATOS_INVALIDOS),
+                "forma {forma}: {error}"
+            );
+            assert_eq!(e.pantalla.cambios(), 0);
+        }
+    }
+
+    #[test]
+    fn la_sesion_de_aplicar_tiene_pid_null() {
+        let e = entorno();
+        assert_eq!(e.caso.ejecutar(ID, ESTIRADO).unwrap().pid, None);
+        assert_eq!(e.repo.leer().unwrap().unwrap().pid, None);
+    }
+
+    #[test]
     fn sesion_guardada_inactiva_no_bloquea() {
         let e = entorno();
         e.repo.guardar(&Sesion::inactiva()).unwrap();

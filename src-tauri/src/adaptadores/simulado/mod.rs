@@ -1,6 +1,7 @@
 //! Adaptadores en memoria para los tests y el feature `simulado`.
 //! No tocan la pantalla real, ni el disco, ni abren o miran procesos.
 
+mod atajo_simulado;
 mod lanzador_simulado;
 mod notificador_memoria;
 mod pantalla_simulada;
@@ -11,6 +12,7 @@ mod vigilante_simulado;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+pub use atajo_simulado::AtajoSimulado;
 pub use lanzador_simulado::LanzadorSimulado;
 pub use notificador_memoria::NotificadorMemoria;
 pub use pantalla_simulada::{Llamadas, PantallaSimulada};

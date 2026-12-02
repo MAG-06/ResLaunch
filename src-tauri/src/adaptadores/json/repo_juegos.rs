@@ -15,14 +15,13 @@
 //!   misma carpeta + renombrar) con todos los campos de cada juego.
 //! - El detalle técnico va a stderr, nunca al mensaje.
 
-use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::escribir_atomico;
+use super::{copiar_danado, escribir_atomico, ruta_danada, sin_bom};
 use crate::dominio::{ErrorApp, Juego, poner_juego, quitar_juego, validar_juegos};
 use crate::puertos::RepoJuegos;
 
@@ -44,10 +43,9 @@ impl RepoJuegosJson {
         Self { ruta }
     }
 
+    #[cfg(test)]
     fn ruta_danada(&self) -> PathBuf {
-        let mut nombre = OsString::from(self.ruta.as_os_str());
-        nombre.push(".dañado");
-        PathBuf::from(nombre)
+        ruta_danada(&self.ruta)
     }
 
     /// Crea `games.json` vacío. Si falla, solo se avisa: la lista sigue vacía.
@@ -82,12 +80,10 @@ impl RepoJuegosJson {
 
     /// Copia `texto` a `games.json.dañado` si no existe o es distinta.
     fn guardar_copia_danada(&self, texto: &[u8]) {
-        let copia = self.ruta_danada();
-        if fs::read(&copia).is_ok_and(|actual| actual == texto) {
-            return;
-        }
-        match fs::write(&copia, texto) {
-            Ok(()) => registrar!("[repo_juegos] copia en {}", copia.display()),
+        let copia = ruta_danada(&self.ruta);
+        match copiar_danado(&self.ruta, texto) {
+            Ok(true) => registrar!("[repo_juegos] copia en {}", copia.display()),
+            Ok(false) => {}
             Err(error) => registrar!(
                 "[repo_juegos] no se pudo copiar a {}: {error}",
                 copia.display()
@@ -146,7 +142,7 @@ impl RepoJuegos for RepoJuegosJson {
         let Ok(texto) = std::str::from_utf8(&bytes) else {
             return Err(self.danado(&bytes, "no es UTF-8"));
         };
-        let texto = texto.strip_prefix('\u{feff}').unwrap_or(texto);
+        let texto = sin_bom(texto);
         let valor: serde_json::Value = match serde_json::from_str(texto) {
             Ok(valor) => valor,
             Err(error) => return Err(self.danado(&bytes, &error.to_string())),

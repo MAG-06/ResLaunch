@@ -1,32 +1,33 @@
 // Barra de sesión (siempre visible). Componente de presentación: solo props.
 
+import type { Restauracion } from "../contexto/sesionReducer";
 import { formatearModo } from "../modelo/modos";
-import type { ErrorApp, EstadoSesion, Sesion } from "../modelo/tipos";
+import { MOTIVOS, type ErrorApp, type EstadoAtajo, type EstadoSesion, type Sesion } from "../modelo/tipos";
 
 const AVISO_NO_CERRAR =
   "No cierres ResLaunch mientras juegas: tu juego volvería a la resolución normal.";
 
+/** Se usa si todavía no se leyó la combinación real. */
+const COMBINACION_POR_DEFECTO = "Ctrl+Alt+Shift+R";
+
 interface Props {
   sesion: Sesion | null;
   estado: EstadoSesion;
-  /** `false` esperando el juego, `true` detectado, `null` no se sabe. */
-  detectado: boolean | null;
+  /** `true` si el juego de la sesión ya apareció. */
+  detectado: boolean;
   /** Nombre del juego activo (o su id si no está en la lista). */
   nombreJuego: string | null;
-  ultimoMotivo: string | null;
+  ultimaRestauracion: Restauracion | null;
   error: ErrorApp | null;
+  /** Los datos de la sesión están dañados: se ofrece Restaurar. */
+  sesionIlegible: boolean;
+  /** `null` = no se sabe (no se muestra el aviso). */
+  atajo: EstadoAtajo | null;
   onDetener: () => void;
   onRestaurar: () => void;
 }
 
-const MOTIVO: Record<string, string> = {
-  juego_cerrado: "el juego se cerró",
-  detener: "se detuvo",
-  arranque: "al arrancar",
-  error: "por un error",
-};
-
-function etiqueta(estado: EstadoSesion, deJuego: boolean, detectado: boolean | null): string {
+function etiqueta(estado: EstadoSesion, deJuego: boolean, detectado: boolean): string {
   switch (estado) {
     case "idle":
       return "Sin cambios";
@@ -38,9 +39,31 @@ function etiqueta(estado: EstadoSesion, deJuego: boolean, detectado: boolean | n
       return "Error";
     case "jugando":
       if (!deJuego) return "Modo aplicado";
-      if (detectado === false) return "Esperando el juego…";
-      if (detectado === true) return "Jugando";
-      return "Sesión de juego activa";
+      return detectado ? "Jugando" : "Esperando el juego…";
+  }
+}
+
+/** Texto para el último `modo-restaurado`. Un motivo desconocido da un texto genérico. */
+function textoRestauracion(r: Restauracion, combinacion: string): string {
+  switch (r.motivo) {
+    case MOTIVOS.JUEGO_CERRADO:
+      return "El juego se cerró: tu resolución volvió a la normal.";
+    case MOTIVOS.DETENER:
+      return "Se detuvo la sesión y tu resolución volvió a la normal. El juego no se cerró.";
+    case MOTIVOS.ARRANQUE:
+      return "Se restauró la resolución que había quedado cambiada la última vez.";
+    case MOTIVOS.ERROR:
+      return "Algo falló y se restauró tu resolución.";
+    case MOTIVOS.ATAJO:
+      return r.deJuego
+        ? `Resolución restaurada con ${combinacion}. El juego no se cerró.`
+        : `Resolución restaurada con ${combinacion}.`;
+    case MOTIVOS.RESTAURAR:
+      return "Resolución restaurada desde el ícono de la bandeja.";
+    case MOTIVOS.SESION_DANADA:
+      return "Se restauró la pantalla porque los datos de la sesión estaban dañados.";
+    default:
+      return "Tu resolución volvió a la normal.";
   }
 }
 
@@ -49,14 +72,33 @@ export function BarraSesion({
   estado,
   detectado,
   nombreJuego,
-  ultimoMotivo,
+  ultimaRestauracion,
   error,
+  sesionIlegible,
+  atajo,
   onDetener,
   onRestaurar,
 }: Props) {
   const activa = sesion?.activa === true;
   const deJuego = activa && sesion?.juego_id !== null;
   const ocupado = estado === "aplicando" || estado === "restaurando";
+  const combinacion = atajo?.combinacion ?? COMBINACION_POR_DEFECTO;
+
+  // Detener con un juego; Restaurar con "Aplicar" o con los datos dañados.
+  let boton = null;
+  if (activa && deJuego) {
+    boton = (
+      <button type="button" className="peligro" onClick={onDetener} disabled={ocupado}>
+        Detener
+      </button>
+    );
+  } else if (activa || sesionIlegible) {
+    boton = (
+      <button type="button" onClick={onRestaurar} disabled={ocupado}>
+        Restaurar
+      </button>
+    );
+  }
 
   return (
     <section className="tarjeta barra-sesion" aria-live="polite">
@@ -65,16 +107,7 @@ export function BarraSesion({
           <strong data-estado={estado}>{etiqueta(estado, deJuego, detectado)}</strong>
           {deJuego && nombreJuego && <span className="etiqueta">{nombreJuego}</span>}
         </div>
-        {activa &&
-          (deJuego ? (
-            <button type="button" className="peligro" onClick={onDetener} disabled={ocupado}>
-              Detener
-            </button>
-          ) : (
-            <button type="button" onClick={onRestaurar} disabled={ocupado}>
-              Restaurar
-            </button>
-          ))}
+        {boton}
       </div>
 
       {activa && sesion?.modo_original && (
@@ -90,8 +123,10 @@ export function BarraSesion({
         </dl>
       )}
 
-      {!activa && ultimoMotivo && (
-        <p className="nota">Resolución restaurada ({MOTIVO[ultimoMotivo] ?? ultimoMotivo}).</p>
+      {!activa && ultimaRestauracion && (
+        <p className="nota" data-motivo={ultimaRestauracion.motivo}>
+          {textoRestauracion(ultimaRestauracion, combinacion)}
+        </p>
       )}
 
       {deJuego && <p className="aviso">{AVISO_NO_CERRAR}</p>}
@@ -101,6 +136,16 @@ export function BarraSesion({
           {error.mensaje}
         </p>
       )}
+
+      {atajo &&
+        (atajo.registrado ? (
+          <p className="nota">Emergencia: {atajo.combinacion}</p>
+        ) : (
+          <p className="aviso">
+            Atajo de emergencia no disponible: otra app usa {atajo.combinacion}. Usa Detener o el
+            ícono de la bandeja.
+          </p>
+        ))}
     </section>
   );
 }

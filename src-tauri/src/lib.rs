@@ -16,12 +16,12 @@ pub mod puertos;
 use std::error::Error;
 use std::sync::Arc;
 
-use tauri::{Manager, RunEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
-use adaptadores::tauri::NotificadorTauri;
+use adaptadores::tauri::{NotificadorTauri, bandeja};
 use casos_uso::{PuertosJuego, TiemposVigilancia};
 use comandos::Estado;
-use puertos::{Lanzador, Pantalla, RepoJuegos, RepoSesion, SelectorArchivos, Vigilante};
+use puertos::{Atajo, Lanzador, Pantalla, RepoJuegos, RepoSesion, SelectorArchivos, Vigilante};
 
 #[cfg(all(not(windows), not(feature = "simulado")))]
 compile_error!("ResLaunch solo funciona en Windows. En otro sistema usa `--features simulado`.");
@@ -34,16 +34,19 @@ struct Adaptadores {
     lanzador: Arc<dyn Lanzador + Send + Sync>,
     vigilante: Arc<dyn Vigilante + Send + Sync>,
     selector: Arc<dyn SelectorArchivos + Send + Sync>,
+    atajo: Arc<dyn Atajo + Send + Sync>,
 }
 
 /// Con `--features simulado`: todo en memoria. No toca la resolución real,
-/// no escribe `sesion.json` ni `games.json`, no abre ni mira procesos. El
+/// no escribe `sesion.json` ni `games.json`, no abre ni mira procesos, y el
+/// atajo es falso (no registra nada en Windows; `estado_atajo` dice
+/// `registrado: true` y no hay forma de pulsarlo). El
 /// "Juego de prueba" aparece a los ~4 s y se cierra a los ~20 s. Los juegos
 /// creados o editados se pierden al cerrar.
 #[cfg(feature = "simulado")]
 fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::simulado::{
-        LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria, RepoSesionMemoria,
+        AtajoSimulado, LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria, RepoSesionMemoria,
         SelectorArchivosSimulado, VigilanteSimulado,
     };
 
@@ -59,6 +62,7 @@ fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         vigilante,
         // "Elige" siempre el exe del "Juego de prueba", que el lanzador acepta.
         selector: Arc::new(SelectorArchivosSimulado::new()),
+        atajo: Arc::new(AtajoSimulado::new(true)),
     })
 }
 
@@ -68,7 +72,7 @@ fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
 fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::json::{RepoJuegosJson, RepoSesionJson};
     use adaptadores::windows::{
-        LanzadorWindows, PantallaWindows, SelectorArchivosWindows, VigilanteWindows,
+        AtajoWindows, LanzadorWindows, PantallaWindows, SelectorArchivosWindows, VigilanteWindows,
     };
 
     let carpeta = app.path().app_data_dir()?;
@@ -80,6 +84,7 @@ fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         lanzador: Arc::new(LanzadorWindows::new()),
         vigilante: Arc::new(VigilanteWindows::new()),
         selector: Arc::new(SelectorArchivosWindows::new(hwnd_principal(app))),
+        atajo: Arc::new(AtajoWindows::new()),
     })
 }
 
@@ -121,8 +126,29 @@ pub fn run() {
             // Síncrono: cuando React lea `estado_sesion`, la sesión vieja ya
             // se limpió. Sus eventos pueden perderse (React aún no escucha).
             estado.recuperar_al_arrancar();
+            // Atajo de emergencia en su propio hilo. Si la combinación está
+            // ocupada, la app sigue sin atajo.
+            estado.iniciar_atajo(a.atajo);
             app.manage(estado);
+            // Ícono en la bandeja, siempre. Si falla, la app sigue sin él.
+            bandeja::crear(app);
             Ok(())
+        })
+        // La X durante una sesión de juego oculta la ventana (la app sigue en
+        // la bandeja, con el atajo y la vigilancia). Sin sesión de juego
+        // (también con "Aplicar" o datos dañados) cierra normal.
+        .on_window_event(|ventana, evento| {
+            if let WindowEvent::CloseRequested { api, .. } = evento
+                && ventana.label() == "main"
+                && let Some(estado) = ventana.try_state::<Estado>()
+                && estado.tipo_sesion().ocultar_al_cerrar()
+            {
+                api.prevent_close();
+                registrar!("[ventana] X durante un juego: se oculta en la bandeja");
+                if let Err(error) = ventana.hide() {
+                    registrar!("[ventana] no se pudo ocultar: {error}");
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             comandos::listar_monitores,
@@ -130,12 +156,14 @@ pub fn run() {
             comandos::aplicar_modo,
             comandos::restaurar,
             comandos::estado_sesion,
+            comandos::estado_atajo,
             comandos::listar_juegos,
             comandos::guardar_juego,
             comandos::borrar_juego,
             comandos::elegir_exe,
             comandos::jugar,
             comandos::detener,
+            comandos::salir,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -144,6 +172,8 @@ pub fn run() {
         if let RunEvent::Exit = evento
             && let Some(estado) = app.try_state::<Estado>()
         {
+            // Primero el atajo, para que no restaure mientras se cierra.
+            estado.detener_atajo();
             estado.terminar_al_salir();
         }
     });

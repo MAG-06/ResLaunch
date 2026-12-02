@@ -8,6 +8,8 @@ use super::Modo;
 ///
 /// En una sesión inactiva todos los campos menos `activa` van en `null`.
 /// `juego_id` es `null` si la sesión salió de `aplicar_modo` y no de `jugar`.
+/// `pid` es `null` hasta que se detecta el juego (y siempre en "Aplicar");
+/// un `sesion.json` sin `pid` se lee igual.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sesion {
     pub activa: bool,
@@ -17,6 +19,20 @@ pub struct Sesion {
     pub modo_aplicado: Option<Modo>,
     /// Fecha y hora de inicio en ISO 8601 (UTC), p. ej. `2026-11-28T14:05:00Z`.
     pub iniciada: Option<String>,
+    /// Proceso del juego detectado (se actualiza si el juego se relanza).
+    #[serde(default)]
+    pub pid: Option<u32>,
+}
+
+/// Lo que hay guardado como sesión.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LecturaSesion {
+    /// No hay sesión guardada.
+    Nada,
+    Sesion(Sesion),
+    /// Lo guardado no sirve: JSON roto, otra forma, o una sesión activa sin
+    /// `monitor_id` o sin `modo_original`.
+    Danada,
 }
 
 impl Sesion {
@@ -28,6 +44,7 @@ impl Sesion {
             modo_original: None,
             modo_aplicado: None,
             iniciada: None,
+            pid: None,
         }
     }
 
@@ -44,7 +61,14 @@ impl Sesion {
             modo_original: Some(modo_original),
             modo_aplicado: Some(modo_aplicado),
             iniciada: Some(iniciada),
+            pid: None,
         }
+    }
+
+    /// Una sesión activa necesita `monitor_id` y `modo_original` para poder
+    /// restaurar. Una inactiva siempre está completa.
+    pub fn esta_completa(&self) -> bool {
+        !self.activa || (self.monitor_id.is_some() && self.modo_original.is_some())
     }
 
     /// La misma sesión, iniciada por un juego.
@@ -113,7 +137,8 @@ mod tests {
                 "monitor_id": null,
                 "modo_original": null,
                 "modo_aplicado": null,
-                "iniciada": null
+                "iniciada": null,
+                "pid": null
             })
         );
     }
@@ -135,10 +160,57 @@ mod tests {
                 "monitor_id": r"\\.\DISPLAY1",
                 "modo_original": { "ancho": 1920, "alto": 1080, "hz": 60 },
                 "modo_aplicado": { "ancho": 1440, "alto": 1080, "hz": 60 },
-                "iniciada": "2026-11-28T14:05:00Z"
+                "iniciada": "2026-11-28T14:05:00Z",
+                "pid": null
             })
         );
         let de_vuelta: Sesion = serde_json::from_value(json).unwrap();
         assert_eq!(de_vuelta, sesion);
+    }
+
+    #[test]
+    fn sin_pid_se_lee_normal_con_pid_null() {
+        let texto = r#"{
+            "activa": true, "juego_id": "brawl", "monitor_id": "\\\\.\\DISPLAY1",
+            "modo_original": { "ancho": 1920, "alto": 1080, "hz": 60 },
+            "modo_aplicado": { "ancho": 1440, "alto": 1080, "hz": 60 },
+            "iniciada": "2026-11-28T14:05:00Z"
+        }"#;
+        let sesion: Sesion = serde_json::from_str(texto).unwrap();
+        assert_eq!(sesion.pid, None);
+        assert!(sesion.esta_completa());
+
+        let con_pid = Sesion {
+            pid: Some(4242),
+            ..sesion
+        };
+        let json = serde_json::to_value(&con_pid).unwrap();
+        assert_eq!(json["pid"], 4242);
+    }
+
+    #[test]
+    fn activa_sin_monitor_o_sin_original_no_esta_completa() {
+        let completa = Sesion::nueva(
+            r"\\.\DISPLAY1",
+            Modo::new(1920, 1080, 60),
+            Modo::new(1440, 1080, 60),
+            "2026-11-28T14:05:00Z".to_string(),
+        );
+        assert!(completa.esta_completa());
+        assert!(
+            !Sesion {
+                monitor_id: None,
+                ..completa.clone()
+            }
+            .esta_completa()
+        );
+        assert!(
+            !Sesion {
+                modo_original: None,
+                ..completa
+            }
+            .esta_completa()
+        );
+        assert!(Sesion::inactiva().esta_completa());
     }
 }

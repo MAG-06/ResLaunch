@@ -4,10 +4,10 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { normalizarError } from "./errores";
 import type {
+  EstadoAtajo,
   Juego,
   JuegoCerrado,
   JuegoEntrada,
@@ -50,6 +50,19 @@ export function estadoSesion(): Promise<Sesion> {
   return llamar<Sesion>("estado_sesion");
 }
 
+/** ¿Está activo el atajo de emergencia? (no da errores). */
+export function estadoAtajo(): Promise<EstadoAtajo> {
+  return llamar<EstadoAtajo>("estado_atajo");
+}
+
+/**
+ * Cierra la app. Al cerrarse se restaura la pantalla si había una sesión
+ * (el juego no se cierra).
+ */
+export function salir(): Promise<null> {
+  return llamar<null>("salir");
+}
+
 export function listarJuegos(): Promise<Juego[]> {
   return llamar<Juego[]>("listar_juegos");
 }
@@ -88,7 +101,7 @@ export function detener(): Promise<Sesion> {
 // ---------- Eventos ----------
 
 /**
- * Se suscribe a los 5 eventos del contrato. Devuelve la función que quita
+ * Se suscribe a los 6 eventos del contrato. Devuelve la función que quita
  * todo. Si un `listen` falla, quita los que sí se registraron y rechaza.
  */
 export async function escuchar(m: Manejadores): Promise<() => void> {
@@ -98,6 +111,7 @@ export async function escuchar(m: Manejadores): Promise<() => void> {
     listen<JuegoCerrado>("juego-cerrado", (e) => m.juegoCerrado(e.payload)),
     listen<ModoRestaurado>("modo-restaurado", (e) => m.modoRestaurado(e.payload)),
     listen<unknown>("error", (e) => m.error(normalizarError(e.payload))),
+    listen<unknown>("salir-solicitado", () => m.salirSolicitado()),
   ];
   const resultados = await Promise.allSettled(pedidos);
   const quitar = resultados.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
@@ -107,47 +121,4 @@ export async function escuchar(m: Manejadores): Promise<() => void> {
     throw normalizarError(fallo.reason);
   }
   return () => quitar.forEach((f) => f());
-}
-
-// ---------- Cierre de la ventana ----------
-
-/**
- * Pide `confirmar()` antes de cerrar la ventana. Mientras esté puesto, Rust
- * no cierra la ventana solo: espera a que se llame a `destroy()`.
- *
- * Regla: **nunca** puede quedar una ventana que no se cierra. Si `confirmar`
- * lanza o `destroy` falla, se quita el listener (así el próximo cierre ya no
- * pasa por aquí) y se intenta `destroy()` igual.
- *
- * Devuelve la función que quita el listener.
- */
-export async function pedirConfirmacionAlCerrar(
-  confirmar: () => Promise<boolean>,
-): Promise<() => void> {
-  const ventana = getCurrentWindow();
-  let quitar: UnlistenFn | null = null;
-  const soltar = () => {
-    quitar?.();
-    quitar = null;
-  };
-  const cerrar = async () => {
-    soltar();
-    try {
-      await ventana.destroy();
-    } catch (error) {
-      // Sin listener, el siguiente clic en la X cierra como siempre.
-      console.error("[ventana] no se pudo cerrar:", error);
-    }
-  };
-
-  quitar = await ventana.onCloseRequested(async (evento) => {
-    evento.preventDefault();
-    try {
-      if (await confirmar()) await cerrar();
-    } catch (error) {
-      console.error("[ventana] falló la confirmación al cerrar:", error);
-      await cerrar();
-    }
-  });
-  return soltar;
 }
