@@ -8,6 +8,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { normalizarError } from "./errores";
 import type {
   EstadoAtajo,
+  EstadoInicio,
   Juego,
   JuegoCerrado,
   JuegoEntrada,
@@ -61,6 +62,19 @@ export function estadoAtajo(): Promise<EstadoAtajo> {
  */
 export function salir(): Promise<null> {
   return llamar<null>("salir");
+}
+
+/** Estado del arranque con Windows. Error: `FALLO_INICIO`. */
+export function estadoInicio(): Promise<EstadoInicio> {
+  return llamar<EstadoInicio>("estado_inicio");
+}
+
+/**
+ * Prende (`true`) o apaga (`false`) el arranque con Windows y devuelve el
+ * estado releído. Prender puede responder `bloqueado` (no es error). Error: `FALLO_INICIO`.
+ */
+export function ponerInicio(activo: boolean): Promise<EstadoInicio> {
+  return llamar<EstadoInicio>("poner_inicio", { activo });
 }
 
 export function listarJuegos(): Promise<Juego[]> {

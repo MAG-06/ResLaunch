@@ -26,6 +26,7 @@ impl ErrorApp {
     pub const PROCESO_NO_DETECTADO: &'static str = "PROCESO_NO_DETECTADO";
     pub const JUEGO_EN_USO: &'static str = "JUEGO_EN_USO";
     pub const IMAGEN_INVALIDA: &'static str = "IMAGEN_INVALIDA";
+    pub const FALLO_INICIO: &'static str = "FALLO_INICIO";
 
     fn nuevo(codigo: &str, mensaje: &str) -> Self {
         Self {
@@ -138,6 +139,15 @@ impl ErrorApp {
         Self::nuevo(Self::DATOS_INVALIDOS, "La lista de juegos está dañada.")
     }
 
+    /// No se pudo leer o cambiar el inicio con Windows (más allá de "la clave
+    /// o el valor no existe", que no es error). El detalle va a stderr.
+    pub fn fallo_inicio() -> Self {
+        Self::nuevo(
+            Self::FALLO_INICIO,
+            "No se pudo leer o cambiar el inicio con Windows.",
+        )
+    }
+
     /// `DATOS_INVALIDOS` de un juego concreto (`games.json` se leyó bien).
     pub fn juego_invalido(nombre: &str) -> Self {
         Self {
@@ -199,6 +209,7 @@ mod tests {
                 ErrorApp::DATOS_INVALIDOS,
             ),
             (ErrorApp::juego_invalido("Brawl"), ErrorApp::DATOS_INVALIDOS),
+            (ErrorApp::fallo_inicio(), ErrorApp::FALLO_INICIO),
         ];
         for (error, codigo) in casos {
             assert!(error.es(codigo), "{error}");

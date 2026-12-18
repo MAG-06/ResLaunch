@@ -1,6 +1,6 @@
 [package]
 name = "reslaunch"
-version = "0.5.0"
+version = "0.6.0"
 description = "Cambia la resolución del monitor al abrir un juego y la restaura al cerrarlo (Windows, Tauri 2 + React)."
 authors = ["MAG-06"]
 repository = "https://github.com/MAG-06/ResLaunch"
@@ -32,15 +32,24 @@ uuid = { version = "1", features = ["v4"] }
 # Pantalla (EnumDisplayDevicesW, EnumDisplaySettingsW, ChangeDisplaySettingsExW;
 # QueryDisplayConfig y DisplayConfigGetDeviceInfo para el modelo del monitor),
 # vigilante (CreateToolhelp32Snapshot, Process32FirstW/NextW, CloseHandle),
-# diálogo para elegir el exe o la imagen de la portada (IFileOpenDialog) y atajo de emergencia
-# (RegisterHotKey, GetMessageW, PostThreadMessageW, GetCurrentThreadId).
+# diálogo para elegir el exe o la imagen de la portada (IFileOpenDialog), atajo de emergencia
+# (RegisterHotKey, GetMessageW, PostThreadMessageW, GetCurrentThreadId) e
+# "Iniciar con Windows" (RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+# RegDeleteValueW, RegCloseKey, solo en HKCU → Win32_System_Registry) e
+# instancia única (CreateMutexW, CreateEventW; su firma usa SECURITY_ATTRIBUTES
+# → Win32_Security; WaitForSingleObject/SetEvent ya venían con
+# Win32_System_Threading).
+# Solo se agregan features del crate `windows`: no cambian el grafo de
+# dependencias (Cargo.lock sigue igual), solo activan más de sus módulos.
 # Ya venía en el árbol por Tauri/WebView2.
 windows = { version = "0.62", features = [
     "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

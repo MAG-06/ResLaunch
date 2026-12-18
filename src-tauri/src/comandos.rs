@@ -35,14 +35,14 @@ use std::time::Duration;
 use tauri::{AppHandle, State};
 
 use crate::casos_uso::{
-    AplicarModo, Consultas, ControlSesion, GestionarJuegos, IniciarJuego, Origen, PuertosJuego,
-    RecuperarSesion, Restaurar, TerminarSesion, TiemposVigilancia, TrabajadorAtajo,
+    AplicarModo, Consultas, ControlSesion, GestionarInicio, GestionarJuegos, IniciarJuego, Origen,
+    PuertosJuego, RecuperarSesion, Restaurar, TerminarSesion, TiemposVigilancia, TrabajadorAtajo,
 };
 use crate::dominio::{
-    AccionSalir, ErrorApp, EstadoAtajo, Evento, Juego, JuegoEntrada, Modo, Monitor,
+    AccionSalir, ErrorApp, EstadoAtajo, EstadoInicio, Evento, Juego, JuegoEntrada, Modo, Monitor,
     SalirSolicitado, Sesion, TipoSesion,
 };
-use crate::puertos::{Atajo, Notificador, RepoPortadas, SelectorArchivos};
+use crate::puertos::{Atajo, Inicio, Notificador, RepoPortadas, SelectorArchivos};
 
 /// Cuánto se espera el turno al cerrar la app antes de saltarse la limpieza.
 const ESPERA_AL_SALIR: Duration = Duration::from_millis(300);
@@ -57,6 +57,9 @@ pub struct Estado {
     recuperar: RecuperarSesion,
     jugar: IniciarJuego,
     gestionar: GestionarJuegos,
+    /// "Iniciar con Windows". No toca la sesión ni la pantalla, así que no
+    /// toma el turno.
+    inicio: GestionarInicio,
     /// Solo abre un diálogo: no toca `games.json` ni la sesión, así que no
     /// necesita caso de uso ni turno.
     selector: Arc<dyn SelectorArchivos + Send + Sync>,
@@ -75,6 +78,7 @@ impl Estado {
         puertos: PuertosJuego,
         selector: Arc<dyn SelectorArchivos + Send + Sync>,
         portadas: Arc<dyn RepoPortadas + Send + Sync>,
+        inicio: Arc<dyn Inicio + Send + Sync>,
         tiempos: TiemposVigilancia,
     ) -> Self {
         let control = Arc::new(ControlSesion::new());
@@ -107,6 +111,7 @@ impl Estado {
             notificador: notificador.clone(),
             jugar: IniciarJuego::new(puertos, control.clone(), tiempos),
             gestionar,
+            inicio: GestionarInicio::new(inicio),
             selector,
             control,
             atajo: Mutex::new(None),
@@ -336,12 +341,32 @@ pub async fn detener(estado: State<'_, Estado>) -> Result<Sesion, ErrorApp> {
     estado.jugar.detener()
 }
 
+/// `{ estado: "activado" | "desactivado" | "bloqueado" }`. Error:
+/// `FALLO_INICIO`. `async` para no frenar la ventana (lee el registro); no
+/// toma el turno.
+#[tauri::command]
+pub async fn estado_inicio(estado: State<'_, Estado>) -> Result<EstadoInicio, ErrorApp> {
+    estado.inicio.estado()
+}
+
+/// Enciende (`activo: true`) o apaga (`false`) el inicio con Windows y
+/// responde el estado como quedó. `invoke("poner_inicio", { activo })`.
+/// Error: `FALLO_INICIO`.
+#[tauri::command]
+pub async fn poner_inicio(
+    estado: State<'_, Estado>,
+    activo: bool,
+) -> Result<EstadoInicio, ErrorApp> {
+    estado.inicio.poner(activo)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::adaptadores::simulado::{
-        AtajoSimulado, LanzadorSimulado, NotificadorMemoria, PantallaSimulada, RepoJuegosMemoria,
-        RepoPortadasMemoria, RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
+        AtajoSimulado, InicioSimulado, LanzadorSimulado, NotificadorMemoria, PantallaSimulada,
+        RepoJuegosMemoria, RepoPortadasMemoria, RepoSesionMemoria, SelectorArchivosSimulado,
+        VigilanteSimulado,
     };
     use crate::casos_uso::AplicarModo;
     use crate::dominio::{Evento, Modo, Motivo};
@@ -369,6 +394,7 @@ mod tests {
             },
             Arc::new(SelectorArchivosSimulado::new()),
             Arc::new(RepoPortadasMemoria::new()),
+            Arc::new(InicioSimulado::new()),
             TiemposVigilancia::default(),
         );
         Entorno {
