@@ -3,7 +3,9 @@
 
 use std::sync::mpsc::SyncSender;
 
-use crate::dominio::{ErrorApp, Evento, Juego, LecturaSesion, Modo, Monitor, Sesion, TipoImagen};
+use crate::dominio::{
+    ErrorApp, EstadoInicio, Evento, Juego, LecturaSesion, Modo, Monitor, Sesion, TipoImagen,
+};
 
 /// Acceso a las pantallas del sistema.
 ///
@@ -154,6 +156,25 @@ pub trait Lanzador {
     /// termine; no se queda con el proceso ni lo cierra.
     /// Error: `FALLO_ABRIR_JUEGO`.
     fn lanzar(&self, ruta_exe: &str, argumentos: &str) -> Result<(), ErrorApp>;
+}
+
+/// "Iniciar con Windows": la entrada en `HKCU\...\Run` (solo `HKCU`, nunca
+/// `HKLM` ni admin). Lee también `StartupApproved\Run` para saber si el
+/// usuario la apagó en el Administrador de tareas, pero **nunca la escribe**.
+///
+/// "La clave o el valor no existe" no es error (es `desactivado`); cualquier
+/// otro fallo de lectura o escritura es `FALLO_INICIO`.
+pub trait Inicio {
+    /// Estado actual (`activado` / `desactivado` / `bloqueado`).
+    /// Error: `FALLO_INICIO`.
+    fn estado(&self) -> Result<EstadoInicio, ErrorApp>;
+
+    /// `activo = true`: escribe (o reemplaza) la entrada de `Run` apuntando a
+    /// este `.exe` con `--minimized`; si el comando pasa de 260 caracteres, no
+    /// escribe nada y da `FALLO_INICIO`. `activo = false`: borra la entrada
+    /// (borrar sin entrada no es error). Nunca toca `StartupApproved`.
+    /// Error: `FALLO_INICIO`.
+    fn poner(&self, activo: bool) -> Result<(), ErrorApp>;
 }
 
 /// Mira los procesos del sistema. Solo mira: no abre, no lee ni cierra nada.

@@ -8,6 +8,7 @@ pub mod registro;
 // `pub` a propósito: con `--features simulado` los adaptadores reales no se
 // usan y, siendo privados, clippy daría `dead_code`.
 pub mod adaptadores;
+pub mod arranque;
 pub mod casos_uso;
 mod comandos;
 pub mod dominio;
@@ -22,7 +23,8 @@ use adaptadores::tauri::{NotificadorTauri, bandeja};
 use casos_uso::{PuertosJuego, TiemposVigilancia};
 use comandos::Estado;
 use puertos::{
-    Atajo, Lanzador, Pantalla, RepoJuegos, RepoPortadas, RepoSesion, SelectorArchivos, Vigilante,
+    Atajo, Inicio, Lanzador, Pantalla, RepoJuegos, RepoPortadas, RepoSesion, SelectorArchivos,
+    Vigilante,
 };
 
 #[cfg(all(not(windows), not(feature = "simulado")))]
@@ -38,6 +40,7 @@ struct Adaptadores {
     selector: Arc<dyn SelectorArchivos + Send + Sync>,
     portadas: Arc<dyn RepoPortadas + Send + Sync>,
     atajo: Arc<dyn Atajo + Send + Sync>,
+    inicio: Arc<dyn Inicio + Send + Sync>,
 }
 
 /// Con `--features simulado`: todo en memoria. No toca la resolución real,
@@ -52,8 +55,8 @@ struct Adaptadores {
 #[cfg(feature = "simulado")]
 fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::simulado::{
-        AtajoSimulado, LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria, RepoPortadasMemoria,
-        RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
+        AtajoSimulado, InicioSimulado, LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria,
+        RepoPortadasMemoria, RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
     };
     use dominio::Modo;
 
@@ -82,6 +85,7 @@ fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         selector: Arc::new(SelectorArchivosSimulado::new()),
         portadas: Arc::new(RepoPortadasMemoria::con_demo()),
         atajo: Arc::new(AtajoSimulado::new(true)),
+        inicio: Arc::new(InicioSimulado::new()),
     })
 }
 
@@ -91,7 +95,8 @@ fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
 fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::json::{RepoJuegosJson, RepoPortadasDisco, RepoSesionJson};
     use adaptadores::windows::{
-        AtajoWindows, LanzadorWindows, PantallaWindows, SelectorArchivosWindows, VigilanteWindows,
+        AtajoWindows, InicioWindows, LanzadorWindows, PantallaWindows, SelectorArchivosWindows,
+        VigilanteWindows,
     };
 
     let carpeta = app.path().app_data_dir()?;
@@ -105,6 +110,7 @@ fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         selector: Arc::new(SelectorArchivosWindows::new(hwnd_principal(app))),
         portadas: Arc::new(RepoPortadasDisco::new(carpeta)),
         atajo: Arc::new(AtajoWindows::new()),
+        inicio: Arc::new(InicioWindows::new()),
     })
 }
 
@@ -130,8 +136,20 @@ fn hwnd_principal(app: &tauri::App) -> Option<isize> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // ¿Arranca oculto (inicio automático con Windows)? Se lee antes que nada.
+    let minimizado = arranque::es_minimizado(std::env::args().skip(1));
+
+    // Instancia única: lo primero, antes de recuperar la sesión, del atajo y
+    // de la bandeja, para que una 2.ª copia no toque `sesion.json` ni la
+    // pantalla. `None` = esta copia debe salir (ya avisó a la 1.ª si tocaba).
+    #[cfg(windows)]
+    let instancia = match adaptadores::windows::reservar(minimizado) {
+        Some(instancia) => instancia,
+        None => return,
+    };
+
     let app = tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             let a = crear_adaptadores(app)?;
             // Los eventos van a Tauri también en simulado.
             let puertos = PuertosJuego {
@@ -146,6 +164,7 @@ pub fn run() {
                 puertos,
                 a.selector,
                 a.portadas,
+                a.inicio,
                 TiemposVigilancia::default(),
             );
             // Síncrono: cuando React lea `estado_sesion`, la sesión vieja ya
@@ -156,7 +175,13 @@ pub fn run() {
             estado.iniciar_atajo(a.atajo);
             app.manage(estado);
             // Ícono en la bandeja, siempre. Si falla, la app sigue sin él.
-            bandeja::crear(app);
+            let bandeja_ok = bandeja::crear(app);
+            // La ventana nace oculta (`"visible": false`). Se muestra aquí, tras
+            // recuperar la sesión, salvo que se pidiera `--minimized` y la
+            // bandeja esté (si no, se muestra para no dejar sin UI).
+            if arranque::mostrar_al_arrancar(minimizado, bandeja_ok) {
+                bandeja::mostrar_ventana(app.handle());
+            }
             Ok(())
         })
         // La X durante una sesión de juego oculta la ventana (la app sigue en
@@ -192,18 +217,29 @@ pub fn run() {
             comandos::leer_portada,
             comandos::jugar,
             comandos::detener,
+            comandos::estado_inicio,
+            comandos::poner_inicio,
             comandos::salir,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
 
-    app.run(|app, evento| {
-        if let RunEvent::Exit = evento
-            && let Some(estado) = app.try_state::<Estado>()
-        {
-            // Primero el atajo, para que no restaure mientras se cierra.
-            estado.detener_atajo();
-            estado.terminar_al_salir();
+    // La ventana ya existe: el hilo que espera avisos de otras copias puede
+    // mostrarla. En `--minimized` también, por si llega una 2.ª copia después.
+    #[cfg(windows)]
+    instancia.escuchar(app.handle().clone());
+
+    app.run(move |app, evento| {
+        if let RunEvent::Exit = evento {
+            if let Some(estado) = app.try_state::<Estado>() {
+                // Primero el atajo, para que no restaure mientras se cierra.
+                estado.detener_atajo();
+                estado.terminar_al_salir();
+            }
+            // Para el hilo de instancia (marca de salida + señal), sin mostrar
+            // la ventana. El mutex lo libera Windows al morir el proceso.
+            #[cfg(windows)]
+            instancia.detener();
         }
     });
 }

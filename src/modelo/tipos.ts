@@ -39,6 +39,15 @@ export interface EstadoAtajo {
 }
 
 /**
+ * Lo que responden `estado_inicio` y `poner_inicio` (arranque con Windows).
+ * `bloqueado` = la entrada existe pero Windows la tiene apagada (el usuario la
+ * desactivó en el Administrador de tareas); la app no puede volver a prenderla.
+ */
+export interface EstadoInicio {
+  estado: "activado" | "desactivado" | "bloqueado";
+}
+
+/**
  * Error del backend. React decide por `codigo` y muestra `mensaje`;
  * nunca lee `mensaje` para decidir. `codigo` es `string` porque la
  * lista de códigos no está cerrada.
@@ -65,6 +74,8 @@ export const CODIGOS = {
   JUEGO_EN_USO: "JUEGO_EN_USO",
   /** La imagen elegida para la portada no es PNG, JPG ni WebP, o pesa más de 2 MB. */
   IMAGEN_INVALIDA: "IMAGEN_INVALIDA",
+  /** Falló leer o cambiar el arranque con Windows. */
+  FALLO_INICIO: "FALLO_INICIO",
   /** Lo pone el front cuando el error no tiene la forma `{codigo, mensaje}`. */
   DESCONOCIDO: "DESCONOCIDO",
 } as const;
