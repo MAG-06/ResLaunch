@@ -30,6 +30,18 @@
   color: var(--texto-apagado);
 }
 
+/* Grupo de la derecha: el botón AJUSTES (si llega) y el modo. */
+.encabezado-fin {
+  display: flex;
+  align-items: center;
+  gap: var(--e-md);
+  flex: none;
+}
+
+.encabezado-fin > button {
+  flex: none;
+}
+
 .encabezado-modo {
   flex: none;
   font: var(--tipo-etiqueta-chica);
@@ -55,5 +67,9 @@
 
   .encabezado-sub {
     display: none;
+  }
+
+  .encabezado-fin {
+    gap: var(--e-sm);
   }
 }

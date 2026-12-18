@@ -10,21 +10,30 @@ interface Props {
   modo: Modo | null;
   /** El modo es el que puso una sesión (se ve en rojo suave). */
   enSesion: boolean;
+  /** Abre Ajustes. Solo llega en la lista: sin esto, no se dibuja el botón. */
+  onAjustes?: () => void;
 }
 
-export function Encabezado({ modo, enSesion }: Props) {
+export function Encabezado({ modo, enSesion, onAjustes }: Props) {
   return (
     <header className="encabezado-app">
       <div className="encabezado-marca">
         <h1>RESLAUNCH</h1>
         <span className="encabezado-sub">WIN32 // DISPLAY_CTL</span>
       </div>
-      {modo && (
-        <span className="encabezado-modo" data-sesion={enSesion}>
-          <span className="largo">{formatearModo(modo)}</span>
-          <span className="corto">{formatearModoCorto(modo)}</span>
-        </span>
-      )}
+      <div className="encabezado-fin">
+        {onAjustes && (
+          <button type="button" className="boton-compacto" onClick={onAjustes}>
+            AJUSTES
+          </button>
+        )}
+        {modo && (
+          <span className="encabezado-modo" data-sesion={enSesion}>
+            <span className="largo">{formatearModo(modo)}</span>
+            <span className="corto">{formatearModoCorto(modo)}</span>
+          </span>
+        )}
+      </div>
     </header>
   );
 }

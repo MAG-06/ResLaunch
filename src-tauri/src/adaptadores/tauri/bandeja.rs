@@ -30,10 +30,16 @@ const ID_SALIR: &str = "salir";
 /// Cada cuánto, como mucho, se relee la sesión al mover el puntero.
 const CADA: Duration = Duration::from_millis(500);
 
-/// Crea el ícono. Si falla, la app sigue sin bandeja (queda en el registro).
-pub fn crear<R: Runtime>(app: &App<R>) {
-    if let Err(error) = intentar_crear(app) {
-        registrar!("[bandeja] no se pudo crear el ícono: {error}");
+/// Crea el ícono. Devuelve si se pudo: `false` deja a la app sin bandeja (con
+/// `--minimized`, quien llama muestra la ventana para no dejar al usuario sin
+/// ninguna UI). El detalle del fallo queda en el registro técnico.
+pub fn crear<R: Runtime>(app: &App<R>) -> bool {
+    match intentar_crear(app) {
+        Ok(()) => true,
+        Err(error) => {
+            registrar!("[bandeja] no se pudo crear el ícono: {error}");
+            false
+        }
     }
 }
 

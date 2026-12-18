@@ -2,12 +2,16 @@
 //! prueban las funciones puras.
 
 mod atajo;
+mod inicio;
+mod instancia;
 mod lanzador;
 mod pantalla;
 mod selector_archivos;
 mod vigilante;
 
 pub use atajo::AtajoWindows;
+pub use inicio::InicioWindows;
+pub use instancia::{Instancia, reservar};
 pub use lanzador::LanzadorWindows;
 pub use pantalla::PantallaWindows;
 pub use selector_archivos::SelectorArchivosWindows;

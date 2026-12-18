@@ -1,0 +1,121 @@
+.ajustes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-lg);
+}
+
+/* Etiqueta + texto a la izquierda, el control a la derecha. Envuelve si no cabe. */
+.ajustes-fila {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--e-md);
+  padding: var(--e-lg);
+  border: 1px solid var(--borde);
+  border-radius: var(--radio);
+  background-color: var(--superficie);
+}
+
+.ajustes-texto {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-xs);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ajustes-desc {
+  color: var(--texto-apagado);
+  text-wrap: pretty;
+}
+
+.ajustes-control {
+  flex: none;
+}
+
+/* Marcador de carga: nunca OFF mientras no haya un estado real. */
+.ajustes-cargando {
+  display: inline-block;
+  min-width: 76px;
+  text-align: center;
+  font: var(--tipo-titulo);
+  letter-spacing: 0.15em;
+  color: var(--texto-apagado);
+}
+
+/* ---------- Switch ON / OFF ---------- */
+
+.switch-inicio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e-sm);
+  width: 76px;
+  padding: var(--e-xs) var(--e-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.switch-inicio[data-encendido="true"] {
+  flex-direction: row-reverse;
+  border-color: var(--acento);
+  color: var(--en-acento);
+  background-color: var(--acento);
+}
+
+.switch-perilla {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 1px;
+  background-color: var(--texto-apagado);
+}
+
+.switch-inicio[data-encendido="true"] .switch-perilla {
+  background-color: var(--en-acento);
+}
+
+/* Hover propio (el del botón genérico no encaja con el fondo rojo). */
+.switch-inicio[data-encendido="false"]:hover:enabled {
+  border-color: var(--acento);
+  color: var(--texto);
+}
+
+.switch-inicio[data-encendido="true"]:hover:enabled {
+  border-color: var(--acento-suave);
+  color: var(--en-acento);
+  background-color: var(--acento-suave);
+}
+
+/* Guardando: `aria-disabled`, no `disabled`, para no perder el foco del teclado. */
+.switch-inicio[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.switch-inicio[aria-disabled="true"]:hover:enabled {
+  border-color: var(--acento);
+}
+
+.switch-inicio[data-encendido="true"][aria-disabled="true"]:hover:enabled {
+  border-color: var(--acento);
+  background-color: var(--acento);
+}
+
+/* Fallo al leer: el error y REINTENTAR en lugar del switch. */
+.ajustes-error-lectura {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--e-md);
+}
+
+@media (max-width: 600px) {
+  .ajustes {
+    gap: var(--e-md);
+  }
+
+  .ajustes-fila {
+    padding: var(--e-md);
+  }
+}

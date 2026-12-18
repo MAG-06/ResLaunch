@@ -23,7 +23,7 @@ Aplicación de escritorio para Windows (Tauri 2 + React) que cambia la resoluci�
 - Ícono propio de la app (ventana, `.exe` y bandeja).
 - Aspecto tipo terminal, rojo sobre negro, con la letra JetBrains Mono incluida en la app (solo los caracteres latinos; lo demás sale de Cascadia Mono o Consolas). De fondo, en todas las pantallas, cae una lluvia de caracteres que se puede apagar.
 
-Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `estado_atajo`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `elegir_imagen`, `poner_portada`, `quitar_portada`, `leer_portada`, `jugar`, `detener` y `salir`.
+Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `estado_atajo`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `elegir_imagen`, `poner_portada`, `quitar_portada`, `leer_portada`, `jugar`, `detener`, `estado_inicio`, `poner_inicio` y `salir`.
 Eventos: `sesion-iniciada`, `juego-detectado`, `juego-cerrado`, `modo-restaurado`, `error` y `salir-solicitado`.
 
 ## Requisitos
@@ -151,7 +151,11 @@ Si está **dañado** (JSON roto, otra forma, o una sesión activa sin `monitor_i
 
 ### Encabezado
 
-Arriba de todo, el encabezado muestra el modo actual del monitor principal; con una sesión, el modo aplicado (en rojo).
+Arriba de todo, el encabezado muestra el modo actual del monitor principal; con una sesión, el modo aplicado (en rojo). A la derecha, el botón **AJUSTES** abre la pantalla de ajustes; aparece solo en la lista de juegos (no en el editor ni dentro de Ajustes, donde está **VOLVER**).
+
+### Ajustes
+
+Con el botón **AJUSTES** del encabezado. Por ahora tiene el switch **INICIAR CON WINDOWS** (ver [Iniciar con Windows](#iniciar-con-windows)). **VOLVER** regresa a la lista.
 
 ### Barra de sesión
 
@@ -231,6 +235,15 @@ Ejemplo con un juego de Steam (Brawlhalla):
 El número de `-applaunch` es el id de la app en Steam (sale en la URL de su página en la tienda).
 
 **CANCELAR** sale directo si no cambiaste nada; si hay cambios, pregunta antes.
+
+## Iniciar con Windows
+
+ResLaunch puede arrancar junto con Windows, al iniciar sesión en tu usuario. Viene **desactivado de fábrica**; se prende y se apaga con el switch **INICIAR CON WINDOWS** en **AJUSTES** (el botón arriba a la derecha).
+
+- Cuando arranca así, lo hace **oculto**: solo aparece el ícono en la bandeja, sin abrir la ventana ni hacerla parpadear. La ventana se abre con un clic en ese ícono.
+- Corre **una sola copia** a la vez. Si ResLaunch ya está abierto —incluso oculto en la bandeja— y lo vuelves a abrir, no se abre otra copia: se muestra la ventana de la que ya estaba.
+- El inicio con Windows es solo para tu usuario y no necesita permisos de administrador.
+- Si lo apagaste desde el **Administrador de tareas** (pestaña *Aplicaciones de arranque*), el switch se ve en **OFF** y en gris, con un aviso: Windows lo tiene apagado y hay que volver a prenderlo desde ahí (la app no puede hacerlo por ti).
 
 ## Comandos de verificación
 

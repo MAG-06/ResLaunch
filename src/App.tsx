@@ -13,12 +13,14 @@ import { useModos } from "./hooks/useModos";
 import { useSesion } from "./hooks/useSesion";
 import { MONITOR_PRINCIPAL, resolverMonitor } from "./modelo/modos";
 import type { ErrorApp, Juego } from "./modelo/tipos";
+import { Ajustes } from "./vistas/Ajustes";
 import { Biblioteca } from "./vistas/Biblioteca";
 import { EditorJuego } from "./vistas/EditorJuego";
 
 /** Qué se ve debajo de la barra (sin router). */
 type Vista =
   | { tipo: "lista" }
+  | { tipo: "ajustes" }
   | {
       tipo: "editor";
       juego: Juego | null;
@@ -89,6 +91,7 @@ function Marco() {
   }, [datosSesion, juegoEnCurso, detener]);
   const alAgregar = useCallback(() => setVista({ tipo: "editor", juego: null }), []);
   const alEditar = useCallback((juego: Juego) => setVista({ tipo: "editor", juego }), []);
+  const alAjustes = useCallback(() => setVista({ tipo: "ajustes" }), []);
 
   function alConfirmarDetener() {
     setConfirmarDetener(false);
@@ -101,12 +104,16 @@ function Marco() {
     if (!deJuego) setConfirmarDetener(false);
   }, [deJuego]);
 
-  // En el editor la barra solo aparece si tiene algo que decir.
+  // Fuera de la lista (editor y ajustes) la barra solo aparece si tiene algo que decir.
   const mostrarBarra = vista.tipo === "lista" || barraTieneAlgo({ ...sesion, atajo });
 
   return (
     <main className="app">
-      <Encabezado modo={modoEncabezado} enSesion={aplicado !== null} />
+      <Encabezado
+        modo={modoEncabezado}
+        enSesion={aplicado !== null}
+        onAjustes={vista.tipo === "lista" ? alAjustes : undefined}
+      />
 
       {mostrarBarra && (
         <BarraSesion
@@ -123,7 +130,7 @@ function Marco() {
         />
       )}
 
-      {vista.tipo === "lista" ? (
+      {vista.tipo === "lista" && (
         <Biblioteca
           juegos={juegos}
           monitores={pantallas.monitores}
@@ -132,7 +139,11 @@ function Marco() {
           onEditar={alEditar}
           onDetener={alDetener}
         />
-      ) : (
+      )}
+
+      {vista.tipo === "ajustes" && <Ajustes onVolver={() => setVista({ tipo: "lista" })} />}
+
+      {vista.tipo === "editor" && (
         <EditorJuego
           key={vista.juego?.id ?? "nuevo"}
           juego={vista.juego}
