@@ -3,6 +3,7 @@
 
 pub mod aplicar_modo;
 pub mod atajo;
+pub mod avisos;
 pub mod gestionar_juegos;
 pub mod iniciar_juego;
 pub mod inicio;
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant};
 
 pub use aplicar_modo::AplicarModo;
 pub use atajo::TrabajadorAtajo;
+pub use avisos::{Avisos, Buzon, NotificadorBuzon, RestauracionAviso};
 pub use gestionar_juegos::GestionarJuegos;
 pub use iniciar_juego::{IniciarJuego, PuertosJuego, TiemposVigilancia};
 pub use inicio::GestionarInicio;

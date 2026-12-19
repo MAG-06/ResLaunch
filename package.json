@@ -1,7 +1,7 @@
 {
   "name": "reslaunch",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Cambia la resolución del monitor al abrir un juego y la restaura al cerrarlo (Windows, Tauri 2 + React).",
   "type": "module",
   "scripts": {

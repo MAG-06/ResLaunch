@@ -7,18 +7,19 @@
 //! - Mal → evento `error` con el código real (`FALLO_RESTAURAR`,
 //!   `DATOS_INVALIDOS`, …) y la sesión se queda.
 //!
-//! Los eventos pueden perderse si React todavía no escucha; React no depende
-//! de ellos porque lee `estado_sesion` al montar.
+//! React todavía no escucha: el [`Buzon`] guarda los avisos y React los pide
+//! al montar (`tomar_avisos`), después de leer `estado_sesion`.
 
 use std::sync::Arc;
 
-use super::TerminarSesion;
+use super::{Buzon, TerminarSesion};
 use crate::dominio::{ErrorApp, Evento, Modo, Motivo};
 use crate::puertos::{Notificador, Pantalla, RepoSesion};
 
 pub struct RecuperarSesion {
     terminar: TerminarSesion,
     notificador: Arc<dyn Notificador + Send + Sync>,
+    buzon: Arc<Buzon>,
 }
 
 impl RecuperarSesion {
@@ -26,10 +27,12 @@ impl RecuperarSesion {
         pantalla: Arc<dyn Pantalla + Send + Sync>,
         repo: Arc<dyn RepoSesion + Send + Sync>,
         notificador: Arc<dyn Notificador + Send + Sync>,
+        buzon: Arc<Buzon>,
     ) -> Self {
         Self {
             terminar: TerminarSesion::new(pantalla, repo),
             notificador,
+            buzon,
         }
     }
 
@@ -46,6 +49,9 @@ impl RecuperarSesion {
                 } else {
                     Motivo::Arranque
                 };
+                // Para que el aviso guardado lleve si era un juego: el arranque
+                // restaura una sesión vieja, no pasa por `sesion-iniciada`.
+                self.buzon.marcar_de_juego(fin.de_juego);
                 self.notificador
                     .emitir(Evento::modo_restaurado(motivo, fin.modo));
             }
@@ -80,7 +86,12 @@ mod tests {
         let repo = Arc::new(RepoSesionMemoria::default());
         let notificador = Arc::new(NotificadorMemoria::default());
         Entorno {
-            caso: RecuperarSesion::new(pantalla.clone(), repo.clone(), notificador.clone()),
+            caso: RecuperarSesion::new(
+                pantalla.clone(),
+                repo.clone(),
+                notificador.clone(),
+                Arc::new(Buzon::new()),
+            ),
             pantalla,
             repo,
             notificador,

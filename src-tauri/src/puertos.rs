@@ -211,6 +211,63 @@ pub trait Ventanas {
     fn listar(&self) -> Vec<Ventana>;
 }
 
+/// Controla la ventana principal y su WebView: la crea cuando hace falta y la
+/// destruye cuando sobra (en la bandeja no hay ventana ni WebView).
+///
+/// Todas las órdenes que crean o destruyen **encolan y vuelven enseguida**: el
+/// WebView2 se arma en un hilo aparte (crearlo desde un comando síncrono o un
+/// manejador de eventos se traba en Windows) y las órdenes se serializan para
+/// que nunca haya dos ventanas a la vez. Ninguna toma el turno de
+/// `ControlSesion`.
+pub trait ControlVentana {
+    /// Crea la ventana si no hay, o la muestra y enfoca si ya está (clic de la
+    /// bandeja, ítem "Mostrar", 2.ª copia). Cancela una espera de "ocultar al
+    /// perder el foco" y una destrucción aplazada por un diálogo.
+    fn crear_o_mostrar(&self);
+
+    /// Como [`Self::crear_o_mostrar`], pero en el arranque: si no se puede
+    /// crear la ventana y tampoco hay bandeja, la app se cierra (no quedar viva
+    /// sin ninguna interfaz).
+    fn crear_al_arrancar(&self);
+
+    /// La X de la ventana. Devuelve `true` si hay que cerrar la app (la X sin
+    /// sesión de juego); `false` si la ventana se mantuvo o se mandó a la
+    /// bandeja (con sesión de juego: a la bandeja si hay, si no se mantiene).
+    fn cerrar(&self, es_sesion_juego: bool) -> bool;
+
+    /// Al detectar el juego (se llama con el turno tomado, una vez por
+    /// partida): si la ventana no tiene el foco, la destruye; si lo tiene,
+    /// espera a que lo pierda. Sin bandeja, no hace nada.
+    fn al_detectar_juego(&self);
+
+    /// Aviso del foco de la ventana (`true` lo ganó, `false` lo perdió).
+    /// `es_juego` dice si la sesión de ahora es de un juego. Al perder el foco,
+    /// si había una espera pendiente y sigue habiendo juego, la destruye (si la
+    /// sesión ya terminó, la deja abierta mostrando la restauración).
+    fn foco(&self, tiene: bool, es_juego: bool);
+
+    /// Empezó una sesión de juego (`jugar`): apaga una espera de ocultar que
+    /// hubiera quedado de la partida anterior.
+    fn sesion_iniciada(&self);
+
+    /// Terminó la sesión de juego (se cerró, `detener`, atajo…): apaga la
+    /// espera de ocultar, para que no quede armada para la próxima partida.
+    fn sesion_terminada(&self);
+
+    /// `HWND` actual de la ventana `main` (como `isize`), para que el diálogo
+    /// de archivos sea modal sobre ella. `None` si no hay ventana.
+    fn hwnd(&self) -> Option<isize>;
+
+    /// El selector avisa que abrió (`true`) o cerró (`false`) un diálogo:
+    /// mientras hay uno abierto, la ventana no se destruye.
+    fn dialogo(&self, abierto: bool);
+
+    /// Fija si la bandeja se creó (se llama una vez al arrancar). Mientras sea
+    /// `false`, la ventana no se destruye nunca (ni con la X, ni al detectar el
+    /// juego).
+    fn marcar_bandeja(&self, ok: bool);
+}
+
 /// Mira los procesos del sistema. Solo mira: no abre, no lee ni cierra nada.
 /// Los nombres se comparan sin importar mayúsculas
 /// ([`crate::dominio::mismo_proceso`]).

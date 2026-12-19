@@ -26,8 +26,8 @@ impl TipoSesion {
         }
     }
 
-    /// La X de la ventana: durante una sesión de juego se oculta (la app
-    /// sigue en la bandeja); si no, cierra normal.
+    /// La X de la ventana: durante una sesión de juego la ventana se
+    /// destruye y la app sigue en la bandeja; si no, cierra la app.
     pub fn ocultar_al_cerrar(self) -> bool {
         self == TipoSesion::Juego
     }

@@ -130,7 +130,6 @@ export function ListaSteam({
     <div className="lista-steam">
       <input
         type="text"
-        className="steam-buscador"
         value={texto}
         placeholder="Buscar en tu biblioteca…"
         aria-label="Buscar un juego de Steam"
