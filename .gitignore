@@ -51,3 +51,6 @@ dist-msix-appx/
 *.msixbundle
 *.pfx
 *.cer
+
+# Editor
+.vscode/
