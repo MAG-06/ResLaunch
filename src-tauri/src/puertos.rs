@@ -215,12 +215,22 @@ pub trait Ventanas {
 /// Los nombres se comparan sin importar mayúsculas
 /// ([`crate::dominio::mismo_proceso`]).
 pub trait Vigilante {
-    /// Primer proceso con ese nombre → `Some(pid)`.
-    fn buscar(&self, nombre: &str) -> Option<u32>;
+    /// Busca el primer proceso con ese nombre. Igual que en [`Self::foto`],
+    /// `None` **nunca** significa "no está": significa que no se pudo leer la
+    /// lista de procesos (una foto parcial o vacía cuenta como fallo). Así el
+    /// camino por nombre distingue "no está" de "no se pudo leer".
+    /// - `None` → la lista falló (no se sabe).
+    /// - `Some(None)` → se leyó bien y el proceso no está.
+    /// - `Some(Some(pid))` → se leyó bien y está con ese `pid`.
+    fn buscar(&self, nombre: &str) -> Option<Option<u32>>;
 
-    /// ¿Sigue vivo `pid` y se sigue llamando `nombre`? (si el pid se
-    /// reutilizó para otro proceso, da `false`).
-    fn sigue_vivo(&self, pid: u32, nombre: &str) -> bool;
+    /// ¿Sigue vivo `pid` con ese `nombre`? (si el pid se reutilizó para otro
+    /// proceso, no cuenta). Como en [`Self::buscar`], un fallo de la lista se
+    /// distingue de "murió".
+    /// - `None` → la lista falló (no se sabe).
+    /// - `Some(false)` → se leyó bien y el proceso murió.
+    /// - `Some(true)` → se leyó bien y sigue vivo.
+    fn sigue_vivo(&self, pid: u32, nombre: &str) -> Option<bool>;
 
     /// Solo para el registro técnico (stderr) cuando `nombre` no apareció:
     /// p. ej. cuántos procesos había y cuáles se parecen. No cambia nada.

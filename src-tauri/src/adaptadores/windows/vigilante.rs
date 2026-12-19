@@ -5,9 +5,11 @@
 //! - `sigue_vivo` compara pid **y** nombre, para no confundir un pid
 //!   reciclado por otro proceso.
 //! - Nombres sin importar mayúsculas (`dominio::mismo_proceso`).
-//! - Si la foto falla (al crearla, en `Process32FirstW` o a mitad de camino)
-//!   se avisa en stderr: `[vigilante] la foto de procesos falló: …`. Para la
-//!   vigilancia sigue siendo "no está" (o lo que se alcanzó a leer).
+//! - Si la foto falla (al crearla, en `Process32FirstW`, a mitad de camino o si
+//!   viene vacía) se avisa en stderr (`[vigilante] la foto de procesos falló:
+//!   …`) y se marca como fallo: `buscar` y `sigue_vivo` devuelven `None` y
+//!   `foto` devuelve `None`, para que la vigilancia nunca tome un fallo de
+//!   lectura como "no está" ni como "el juego se cerró".
 
 use std::mem::size_of;
 
@@ -35,16 +37,17 @@ impl VigilanteWindows {
 }
 
 impl Vigilante for VigilanteWindows {
-    fn buscar(&self, nombre: &str) -> Option<u32> {
-        elegir(&foto_de_procesos(), nombre)
+    fn buscar(&self, nombre: &str) -> Option<Option<u32>> {
+        buscar_en(&tomar_foto(), nombre)
     }
 
-    fn sigue_vivo(&self, pid: u32, nombre: &str) -> bool {
-        esta_vivo(&foto_de_procesos(), pid, nombre)
+    fn sigue_vivo(&self, pid: u32, nombre: &str) -> Option<bool> {
+        vivo_en(&tomar_foto(), pid, nombre)
     }
 
     fn diagnostico(&self, nombre: &str) -> String {
-        describir(&foto_de_procesos(), nombre)
+        // Una foto parcial sirve para listar "parecidos" en el registro.
+        describir(&tomar_foto().procesos, nombre)
     }
 
     fn foto(&self) -> Option<Vec<(u32, String)>> {
@@ -121,13 +124,29 @@ fn tomar_foto() -> Recoleccion {
     recoleccion
 }
 
-/// Camino de un solo nombre (comportamiento de hoy): la lista tal cual, parcial
-/// o vacía ante un fallo.
-fn foto_de_procesos() -> Vec<(u32, String)> {
-    tomar_foto().procesos
+// ---------- Funciones puras (se prueban sin WinAPI) ----------
+
+/// Busca `nombre` en una recolección, respetando la convención del puerto
+/// [`crate::puertos::Vigilante::buscar`]: `None` si la foto falló (aunque traiga
+/// procesos: una lista cortada a mitad cuenta como fallo), `Some(None)` si se
+/// leyó bien y no está, `Some(Some(pid))` si está.
+fn buscar_en(recoleccion: &Recoleccion, nombre: &str) -> Option<Option<u32>> {
+    if recoleccion.fallo {
+        None
+    } else {
+        Some(elegir(&recoleccion.procesos, nombre))
+    }
 }
 
-// ---------- Funciones puras (se prueban sin WinAPI) ----------
+/// Como [`buscar_en`] para `sigue_vivo`: `None` si la foto falló, `Some(false)`
+/// si se leyó bien y el proceso no está con ese pid, `Some(true)` si sí.
+fn vivo_en(recoleccion: &Recoleccion, pid: u32, nombre: &str) -> Option<bool> {
+    if recoleccion.fallo {
+        None
+    } else {
+        Some(esta_vivo(&recoleccion.procesos, pid, nombre))
+    }
+}
 
 /// Recorre la foto con `siguiente(primera)` hasta `Fin`, un `Fallo` o el tope.
 /// Un fallo se avisa en stderr y se devuelve lo leído hasta ahí, con
@@ -245,6 +264,28 @@ mod tests {
         assert!(esta_vivo(&foto(), 3400, "brawlhalla.exe"));
         assert!(!esta_vivo(&foto(), 1200, "brawlhalla.exe"), "pid reciclado");
         assert!(!esta_vivo(&foto(), 9999, "brawlhalla.exe"));
+    }
+
+    #[test]
+    fn buscar_en_y_vivo_en_mapean_el_fallo_a_none() {
+        // Lectura buena: respeta la convención del puerto.
+        let buena = Recoleccion {
+            procesos: foto(),
+            fallo: false,
+        };
+        assert_eq!(buscar_en(&buena, "BRAWLHALLA.EXE"), Some(Some(3400)));
+        assert_eq!(buscar_en(&buena, "charmap.exe"), Some(None));
+        assert_eq!(vivo_en(&buena, 3400, "brawlhalla.exe"), Some(true));
+        assert_eq!(vivo_en(&buena, 1200, "brawlhalla.exe"), Some(false));
+
+        // Lista cortada a mitad (con procesos pero `fallo`): `None`, nunca
+        // "no está" ni "murió".
+        let cortada = Recoleccion {
+            procesos: foto(),
+            fallo: true,
+        };
+        assert_eq!(buscar_en(&cortada, "BRAWLHALLA.EXE"), None);
+        assert_eq!(vivo_en(&cortada, 3400, "brawlhalla.exe"), None);
     }
 
     #[test]

@@ -344,32 +344,59 @@ impl Vigilancia {
             return;
         }
 
-        // 7. Esperar a que muera (con la búsqueda por relanzamiento).
+        // 7. Esperar a que muera (con la búsqueda por relanzamiento). Un fallo
+        // al leer la lista nunca cuenta como muerte ni como "no apareció": se
+        // asume que el juego sigue, igual que la vigilancia por carpeta. Solo
+        // una lectura buena sin el proceso (tras la gracia) cierra.
+        let mut fallo_avisado = false;
         loop {
             if self.ficha.esperar(self.tiempos.intervalo) {
                 return;
             }
-            if self.vigilante.sigue_vivo(pid, &proceso) {
-                continue;
+            match self.vigilante.sigue_vivo(pid, &proceso) {
+                // La lista falló: se asume que el juego sigue.
+                None => {
+                    self.avisar_fallo_lista_una_vez(&mut fallo_avisado, &proceso);
+                    continue;
+                }
+                Some(true) => {
+                    fallo_avisado = false;
+                    continue;
+                }
+                Some(false) => fallo_avisado = false,
             }
             registrar!("[vigilancia] el pid {pid} de «{proceso}» murió; se busca por nombre");
-            if let Some(otro) = self.vigilante.buscar(&proceso) {
-                registrar!("[vigilancia] «{proceso}» se relanzó: {pid} → {otro}");
-                pid = otro;
-                self.si_vigente(|| self.anotar_pid(pid));
-                continue;
+            match self.vigilante.buscar(&proceso) {
+                None => {
+                    self.avisar_fallo_lista_una_vez(&mut fallo_avisado, &proceso);
+                    continue;
+                }
+                Some(Some(otro)) => {
+                    registrar!("[vigilancia] «{proceso}» se relanzó: {pid} → {otro}");
+                    pid = otro;
+                    self.si_vigente(|| self.anotar_pid(pid));
+                    continue;
+                }
+                Some(None) => {}
             }
             if self.ficha.esperar(self.tiempos.gracia) {
                 return;
             }
             registrar!("[vigilancia] el pid {pid} murió; segundo intento por nombre («{proceso}»)");
-            if let Some(otro) = self.vigilante.buscar(&proceso) {
-                registrar!("[vigilancia] «{proceso}» se relanzó tarde: {pid} → {otro}");
-                pid = otro;
-                self.si_vigente(|| self.anotar_pid(pid));
-                continue;
+            match self.vigilante.buscar(&proceso) {
+                None => {
+                    self.avisar_fallo_lista_una_vez(&mut fallo_avisado, &proceso);
+                    continue;
+                }
+                Some(Some(otro)) => {
+                    registrar!("[vigilancia] «{proceso}» se relanzó tarde: {pid} → {otro}");
+                    pid = otro;
+                    self.si_vigente(|| self.anotar_pid(pid));
+                    continue;
+                }
+                // Lectura buena y no está: ahora sí, cerrado.
+                Some(None) => break,
             }
-            break;
         }
         registrar!("[vigilancia] «{proceso}» se cerró");
         self.finalizar(
@@ -407,15 +434,21 @@ impl Vigilancia {
         }
 
         // 7. Seguir mientras quede alguno (con una segunda oportunidad tras la
-        // gracia, como los relanzamientos del modo por nombre).
+        // gracia, como los relanzamientos del modo por nombre). Una foto que
+        // falla se asume como "sigue abierto", no se restaura.
+        let que = conjunto.exes.join(", ");
+        let mut fallo_avisado = false;
         loop {
             if self.ficha.esperar(self.tiempos.intervalo) {
                 return;
             }
             match self.vivos_del_conjunto(&conjunto) {
-                // La foto falló: se asume que el juego sigue, no se restaura.
-                None => continue,
+                None => {
+                    self.avisar_fallo_lista_una_vez(&mut fallo_avisado, &que);
+                    continue;
+                }
                 Some(vivos) => {
+                    fallo_avisado = false;
                     if let Some(actualizado) = self.seguir_pid(&vivos, pid) {
                         pid = actualizado;
                         continue;
@@ -428,8 +461,12 @@ impl Vigilancia {
                 return;
             }
             match self.vivos_del_conjunto(&conjunto) {
-                None => continue,
+                None => {
+                    self.avisar_fallo_lista_una_vez(&mut fallo_avisado, &que);
+                    continue;
+                }
                 Some(vivos) => {
+                    fallo_avisado = false;
                     if let Some(actualizado) = self.seguir_pid(&vivos, pid) {
                         pid = actualizado;
                         continue;
@@ -448,15 +485,11 @@ impl Vigilancia {
     }
 
     /// Procesos del conjunto vivos ahora, o `None` si la foto falló (que se
-    /// toma como "sigue abierto").
+    /// toma como "sigue abierto"; quien llama avisa una vez por racha).
     fn vivos_del_conjunto(&self, conjunto: &ConjuntoJuego) -> Option<Vec<(u32, String)>> {
-        match self.vigilante.foto() {
-            Some(foto) => Some(procesos_del_juego(&foto, conjunto)),
-            None => {
-                registrar!("[vigilancia] la foto de procesos falló; se asume que el juego sigue");
-                None
-            }
-        }
+        self.vigilante
+            .foto()
+            .map(|foto| procesos_del_juego(&foto, conjunto))
     }
 
     /// Si queda algún proceso del conjunto, el pid a seguir (anotando el nuevo
@@ -485,7 +518,9 @@ impl Vigilancia {
                     inicio.elapsed().as_secs_f32()
                 );
             }
-            if let Some(pid) = self.vigilante.buscar(proceso) {
+            // Un fallo de la lista (`None`) se trata igual que "no está"
+            // (`Some(None)`): se sigue esperando; el tope no cambia.
+            if let Some(Some(pid)) = self.vigilante.buscar(proceso) {
                 registrar!(
                     "[vigilancia] «{proceso}» encontrado: pid {pid} (intento {intento}/{total}, {:.1} s)",
                     inicio.elapsed().as_secs_f32()
@@ -554,6 +589,18 @@ impl Vigilancia {
         !self
             .control
             .con_turno(|turno| turno.es_vigente(&self.ficha))
+    }
+
+    /// Avisa una sola vez por racha que no se pudo leer la lista y que se asume
+    /// que el juego sigue. Quien llama rearma `avisado` (lo pone en `false`) con
+    /// la primera lectura buena, para que una nueva racha vuelva a avisar.
+    fn avisar_fallo_lista_una_vez(&self, avisado: &mut bool, que: &str) {
+        if !*avisado {
+            registrar!(
+                "[vigilancia] no se pudo leer la lista de procesos ({que}); se asume que el juego sigue"
+            );
+            *avisado = true;
+        }
     }
 
     /// Ejecuta `accion` con el turno tomado si la ficha sigue vigente.
@@ -1405,6 +1452,142 @@ mod tests {
         assert_eq!(e.repo.leer().unwrap(), None);
     }
 
+    // ---------- Fallo de la lista en el camino por nombre ----------
+
+    #[test]
+    fn p1_fallo_de_lista_con_juego_detectado_no_restaura_ni_emite() {
+        let e = entorno(lento());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2), "detectado");
+
+        // La lista falla en plena partida: se asume "sigue abierto".
+        e.vigilante.forzar_fallo_lista(true);
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "juego-detectado"],
+            "no restaura ni emite mientras la lista falla"
+        );
+        assert!(e.repo.leer().unwrap().unwrap().activa, "la sesión sigue");
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn p1_varios_fallos_y_luego_lectura_buena_sigue_con_el_mismo_pid() {
+        let e = entorno(lento());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2), "detectado");
+
+        // Racha de fallos y después una lectura buena con el juego vivo.
+        e.vigilante.forzar_fallo_lista(true);
+        thread::sleep(Duration::from_millis(20));
+        e.vigilante.forzar_fallo_lista(false);
+        thread::sleep(Duration::from_millis(20));
+
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "juego-detectado"],
+            "sigue la sesión, sin eventos nuevos"
+        );
+        let s = e.repo.leer().unwrap().unwrap();
+        assert!(s.activa);
+        assert_eq!(s.pid, Some(100), "el mismo pid");
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn p1_fallo_en_la_espera_inicial_sigue_esperando_y_luego_detecta() {
+        let e = entorno(lento());
+        // Arranca con la lista fallando; el proceso aparece al leerse bien.
+        e.vigilante.forzar_fallo_lista(true);
+        e.vigilante.programar(PROCESO, vec![Vida::new(77, 1, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+
+        // Con la lista fallando no detecta nada: sigue esperando (tope intacto).
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada"],
+            "aún esperando, sin dar por cerrado"
+        );
+
+        // Lectura buena: el juego que aparece se detecta.
+        e.vigilante.forzar_fallo_lista(false);
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2), "detectado");
+        assert!(e.notificador.eventos().contains(&detectado(77)));
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn p1_fallo_durante_el_juego_no_cierra_y_la_lectura_buena_sin_proceso_cierra() {
+        let e = entorno(lento());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2), "detectado");
+
+        // Fallos seguidos durante la partida y el relanzamiento: no cierra.
+        e.vigilante.forzar_fallo_lista(true);
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "juego-detectado"],
+            "la lista fallando no cierra"
+        );
+        assert!(e.repo.leer().unwrap().unwrap().activa);
+
+        // Ahora el juego ya no está y la lista se lee bien: cierra y restaura.
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, Some(1))]);
+        e.vigilante.forzar_fallo_lista(false);
+        assert!(
+            e.notificador.esperar(TOPE, |ev| ev.len() == 4),
+            "cierra tras una lectura buena sin el proceso"
+        );
+        assert_eq!(
+            e.notificador.nombres(),
+            vec![
+                "sesion-iniciada",
+                "juego-detectado",
+                "juego-cerrado",
+                "modo-restaurado"
+            ]
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn p1_el_aviso_de_fallo_de_lista_no_se_repite_por_racha() {
+        let e = entorno_con_proceso("zz-aviso-nombre.exe");
+        e.vigilante
+            .programar("zz-aviso-nombre.exe", vec![Vida::new(100, 1, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2), "detectado");
+
+        // Muchas vueltas con la lista fallando: un solo aviso.
+        e.vigilante.forzar_fallo_lista(true);
+        thread::sleep(Duration::from_millis(30));
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+
+        assert_eq!(
+            pruebas::que_contienen("zz-aviso-nombre.exe); se asume que el juego sigue").len(),
+            1,
+            "un solo aviso por racha de fallos"
+        );
+    }
+
     // ---------- Vigilancia por carpeta (juego de Steam) ----------
 
     fn steam_con(exes: Vec<&str>) -> Arc<SteamSimulado> {
@@ -1633,6 +1816,27 @@ mod tests {
             ]
         );
         assert!(!pruebas::que_contienen("la foto previa al lanzar falló").is_empty());
+    }
+
+    #[test]
+    fn carpeta_el_aviso_de_fallo_de_foto_no_se_repite_por_racha() {
+        let e = entorno_steam(steam_con(vec!["zz-aviso-carpeta.exe"]), lento());
+        e.vigilante
+            .programar("zz-aviso-carpeta.exe", vec![Vida::new(5, 2, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2), "detectado");
+
+        // Muchas vueltas con la foto fallando: un solo aviso (igual que por nombre).
+        e.vigilante.forzar_fallo_foto(true);
+        thread::sleep(Duration::from_millis(30));
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+
+        assert_eq!(
+            pruebas::que_contienen("zz-aviso-carpeta.exe); se asume que el juego sigue").len(),
+            1,
+            "un solo aviso por racha de fallos"
+        );
     }
 
     #[test]
