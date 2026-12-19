@@ -15,13 +15,22 @@ where
     args.into_iter().any(|a| a.as_ref() == ARG_MINIMIZADO)
 }
 
+/// ¿Arranca oculto (solo en la bandeja)? Por el argumento `--minimized`, o
+/// —solo en el paquete— porque Windows lo lanzó como tarea de inicio
+/// (`ActivationKind::StartupTask`). El argumento vale en las dos versiones; la
+/// activación la lee el adaptador empaquetado (en la versión normal es
+/// siempre `false`).
+pub fn es_arranque_oculto(minimizado: bool, activacion_oculta: bool) -> bool {
+    minimizado || activacion_oculta
+}
+
 /// ¿Se muestra la ventana al arrancar? La ventana nace oculta
-/// (`"visible": false`). Se muestra siempre, salvo cuando se pidió
-/// `--minimized` **y** la bandeja se creó bien: ahí queda solo en la bandeja.
-/// Si la bandeja falló, se muestra igual (red de seguridad: nunca dejar al
-/// usuario sin ninguna UI).
-pub fn mostrar_al_arrancar(minimizado: bool, bandeja_ok: bool) -> bool {
-    !minimizado || !bandeja_ok
+/// (`"visible": false`). Se muestra siempre, salvo cuando el arranque es oculto
+/// (ver [`es_arranque_oculto`]) **y** la bandeja se creó bien: ahí queda solo
+/// en la bandeja. Si la bandeja falló, se muestra igual (red de seguridad:
+/// nunca dejar al usuario sin ninguna UI).
+pub fn mostrar_al_arrancar(oculto: bool, bandeja_ok: bool) -> bool {
+    !oculto || !bandeja_ok
 }
 
 #[cfg(test)]
@@ -36,6 +45,18 @@ mod tests {
         assert!(!es_minimizado(["--min", "--minimizedo", "minimized"]));
         assert!(!es_minimizado(Vec::<String>::new()));
         assert!(!es_minimizado(["--otra", "cosa"]));
+    }
+
+    #[test]
+    fn es_arranque_oculto_por_argumento_por_activacion_por_ambas_o_ninguna() {
+        // (minimizado, activación) -> ¿oculto?
+        assert!(
+            !es_arranque_oculto(false, false),
+            "ni arg ni activación → no"
+        );
+        assert!(es_arranque_oculto(true, false), "solo el argumento → sí");
+        assert!(es_arranque_oculto(false, true), "solo la activación → sí");
+        assert!(es_arranque_oculto(true, true), "los dos → sí");
     }
 
     #[test]

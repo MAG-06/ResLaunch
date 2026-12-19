@@ -43,3 +43,11 @@ portadas/
 
 # Configuración local de Claude Code
 .claude/
+
+# Paquete MSIX (no se versiona)
+dist-msix/
+dist-msix-appx/
+*.msix
+*.msixbundle
+*.pfx
+*.cer

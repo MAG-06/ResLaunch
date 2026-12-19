@@ -19,8 +19,8 @@ pub use evento::{
     Evento, JuegoCerrado, JuegoDetectado, ModoRestaurado, Motivo, SalirSolicitado, SesionIniciada,
 };
 pub use inicio::{
-    ARG_MINIMIZADO, Aprobacion, EstadoInicio, NOMBRE_ENTRADA, aprobacion_de_bytes, comando_run,
-    comando_run_cabe, derivar_estado, es_nuestra_entrada,
+    ARG_MINIMIZADO, Aprobacion, EstadoInicio, EstadoTarea, NOMBRE_ENTRADA, aprobacion_de_bytes,
+    comando_run, comando_run_cabe, derivar_estado, es_nuestra_entrada, estado_inicio_de_tarea,
 };
 pub use juego::{
     Juego, JuegoEntrada, MONITOR_PRINCIPAL, Perfil, mismo_proceso, poner_juego, quitar_juego,
