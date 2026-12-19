@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::ErrorApp;
+
 /// Nombre del valor de inicio, igual en `Run` y en `StartupApproved\Run`.
 pub const NOMBRE_ENTRADA: &str = "ResLaunch";
 
@@ -137,6 +139,50 @@ fn misma_ruta(a: &str, b: &str) -> bool {
 pub fn es_nuestra_entrada(comando: &str, ruta_exe: &str) -> bool {
     let (exe, args) = partes_comando(comando);
     misma_ruta(exe, ruta_exe) && args.split_whitespace().any(|t| t == ARG_MINIMIZADO)
+}
+
+/// Estado de la tarea de inicio del **paquete** (WinRT `StartupTaskState`),
+/// ya traducido al dominio. El adaptador empaquetado mapea el valor WinRT a
+/// esto; un valor que no reconoce lo pasa como `None` (→ `FALLO_INICIO`).
+///
+/// Es el otro camino para "iniciar con Windows": la versión normal usa `Run`
+/// (ver [`derivar_estado`]); la empaquetada usa la tarea de inicio y **nunca**
+/// toca `Run` ni `StartupApproved`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EstadoTarea {
+    /// Encendida por el usuario.
+    Habilitada,
+    /// Encendida y forzada por política (no se puede apagar).
+    HabilitadaPorPolitica,
+    /// Apagada (se puede volver a encender).
+    Deshabilitada,
+    /// Apagada por el usuario en el Administrador de tareas.
+    DeshabilitadaPorUsuario,
+    /// Apagada por política (no se puede encender).
+    DeshabilitadaPorPolitica,
+}
+
+/// Traduce el estado de la tarea de inicio al estado del contrato
+/// (`activado` / `desactivado` / `bloqueado`). `None` = el adaptador leyó un
+/// valor WinRT que no reconoce → `FALLO_INICIO` (ya lo registró el adaptador,
+/// que tiene el valor crudo).
+///
+/// - `Habilitada` / `HabilitadaPorPolitica` → `activado`.
+/// - `Deshabilitada` → `desactivado` (el interruptor la puede volver a
+///   encender).
+/// - `DeshabilitadaPorUsuario` / `DeshabilitadaPorPolitica` → `bloqueado`
+///   (la app no la puede encender; el usuario o la política mandan).
+pub fn estado_inicio_de_tarea(tarea: Option<EstadoTarea>) -> Result<EstadoInicio, ErrorApp> {
+    match tarea {
+        Some(EstadoTarea::Habilitada | EstadoTarea::HabilitadaPorPolitica) => {
+            Ok(EstadoInicio::activado())
+        }
+        Some(EstadoTarea::Deshabilitada) => Ok(EstadoInicio::desactivado()),
+        Some(EstadoTarea::DeshabilitadaPorUsuario | EstadoTarea::DeshabilitadaPorPolitica) => {
+            Ok(EstadoInicio::bloqueado())
+        }
+        None => Err(ErrorApp::fallo_inicio()),
+    }
 }
 
 /// Deriva el estado a partir de si la entrada es nuestra y si está apagada.
@@ -282,5 +328,32 @@ mod tests {
         assert_eq!(derivar_estado(false, true), EstadoInicio::desactivado());
         assert_eq!(derivar_estado(true, false), EstadoInicio::activado());
         assert_eq!(derivar_estado(true, true), EstadoInicio::bloqueado());
+    }
+
+    #[test]
+    fn estado_de_tarea_cubre_los_cinco_estados_y_el_desconocido() {
+        use EstadoTarea::*;
+        assert_eq!(
+            estado_inicio_de_tarea(Some(Habilitada)),
+            Ok(EstadoInicio::activado())
+        );
+        assert_eq!(
+            estado_inicio_de_tarea(Some(HabilitadaPorPolitica)),
+            Ok(EstadoInicio::activado())
+        );
+        assert_eq!(
+            estado_inicio_de_tarea(Some(Deshabilitada)),
+            Ok(EstadoInicio::desactivado())
+        );
+        assert_eq!(
+            estado_inicio_de_tarea(Some(DeshabilitadaPorUsuario)),
+            Ok(EstadoInicio::bloqueado())
+        );
+        assert_eq!(
+            estado_inicio_de_tarea(Some(DeshabilitadaPorPolitica)),
+            Ok(EstadoInicio::bloqueado())
+        );
+        // Un valor WinRT que no reconocemos → FALLO_INICIO.
+        assert_eq!(estado_inicio_de_tarea(None), Err(ErrorApp::fallo_inicio()));
     }
 }
