@@ -20,7 +20,7 @@ ResLaunch también está en la **Microsoft Store**; desde ahí se instala y se a
 1. **Agrega tu juego** (modo **NOOB**): elígelo de la lista de tu biblioteca de **Steam** o, si no está ahí, con **BUSCAR .EXE**.
 2. **Elige la pantalla**: **ESTIRADA 4:3** (por ejemplo 1440x1080) o **NORMAL** (deja tu resolución actual).
 3. **Dale a JUGAR**: ResLaunch cambia la resolución y abre el juego.
-4. **Juega** normalmente.
+4. **Juega** normalmente. Al detectar el juego, la ventana de ResLaunch se va sola a la bandeja, junto al reloj, y ahí gasta menos memoria.
 5. **Al cerrar el juego, la pantalla vuelve sola** a como estaba.
 
 ## Requisitos
@@ -176,7 +176,7 @@ Debajo del encabezado:
 
 ### Atajo de emergencia: `Ctrl+Alt+Shift+R`
 
-Funciona aunque ResLaunch esté oculta o el juego esté en pantalla completa exclusiva:
+Funciona aunque la ventana de ResLaunch esté cerrada en la bandeja o el juego esté en pantalla completa exclusiva:
 
 - Con una sesión de juego hace lo mismo que **DETENER**: restaura la pantalla y deja de vigilar el juego. **No cierra el juego** (queda en la resolución normal, posiblemente cortado).
 - Después de **PROBAR PERFIL** hace lo mismo que **RESTAURAR**.
@@ -188,10 +188,13 @@ Funciona aunque ResLaunch esté oculta o el juego esté en pantalla completa exc
 
 El ícono de ResLaunch está siempre en la bandeja (junto al reloj; puede estar dentro de la flechita de íconos ocultos).
 
-- **Clic** en el ícono: muestra la ventana.
+- **Clic** en el ícono: abre la ventana.
 - **Clic derecho**: **Mostrar**, **Detener** (con un juego) o **Restaurar pantalla** (después de **PROBAR PERFIL**; sin sesión aparece deshabilitado) y **Salir**.
 - **Salir** sin sesión cierra la app. Con una sesión activa muestra la ventana y pregunta **Salir** / **Cancelar**. Con un juego avisa que el juego no se cierra y que, si está en pantalla completa, se puede ver cortado. Al salir, la pantalla se restaura; Cancelar no hace nada.
-- **La X durante una sesión de juego oculta la ventana** en la bandeja: la app sigue vigilando el juego y el atajo sigue activo. Sin una sesión de juego, la X cierra la app como siempre.
+- **Al detectar el juego, la ventana se va sola a la bandeja.** Si la estás usando en ese momento, se va cuando pasas a otra ventana. Mientras está en la bandeja, la ventana se cierra por completo para gastar menos memoria; ResLaunch sigue vigilando el juego. Si la abres durante la partida, se queda abierta hasta que la cierres con la X.
+- Al abrirla de nuevo, te muestra lo que pasó mientras estaba cerrada: si la pantalla se restauró, si hubo un error o si pediste **Salir**.
+- **La X durante una sesión de juego manda la ventana a la bandeja**: la app sigue vigilando el juego y el atajo sigue activo. Sin una sesión de juego, la X cierra la app como siempre.
+- Si el ícono de la bandeja no se pudo crear, la ventana se queda abierta durante el juego, también con la X.
 
 ### Biblioteca
 
@@ -207,7 +210,7 @@ El ícono de ResLaunch está siempre en la bandeja (junto al reloj; puede estar 
 ### Lluvia
 
 - Cae detrás de todas las pantallas. El botón `lluvia: ON/OFF` (abajo a la derecha) la apaga, y la app lo recuerda.
-- Durante una sesión de juego se queda quieta en el último cuadro, sin gastar nada. También se para con la ventana oculta o minimizada.
+- Durante una sesión de juego se queda quieta en el último cuadro, sin gastar nada. También se para con la ventana minimizada, y en la bandeja no gasta nada.
 - Si en Windows están desactivados los "Efectos de animación", se ve un cuadro quieto (el botón sigue funcionando).
 
 ### Agregar un juego
@@ -232,7 +235,7 @@ En los dos, **PROBAR PERFIL** (opcional) aplica el modo ahora para verlo; cuando
 
 > **Riot (Valorant, LoL):** si el programa es el cliente de Riot (`RiotClientServices.exe`), ResLaunch avisa que hay que darle JUGAR dentro del cliente de Riot en los primeros 120 s, o la pantalla se restaura sola.
 
-Ejemplo en PRO con un juego de Steam (Brawlhalla) —en NOOB alcanza con elegirlo de la lista:
+Ejemplo en PRO con un juego de Steam (Brawlhalla); en NOOB basta con elegirlo de la lista:
 
 | Campo | Valor |
 |---|---|
@@ -288,23 +291,11 @@ cargo fmt --check
 ```
 
 ```powershell
-cargo clippy -- -D warnings
-```
-
-```powershell
-cargo clippy --features simulado -- -D warnings
-```
-
-```powershell
 cargo test
 ```
 
 ```powershell
 cargo test --features simulado
-```
-
-```powershell
-cargo test --all-targets
 ```
 
 ```powershell

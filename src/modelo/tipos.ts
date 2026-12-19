@@ -206,3 +206,27 @@ export interface Manejadores {
   /** "Salir" desde la bandeja con una sesión activa: hay que confirmar y llamar a `salir`. */
   salirSolicitado: () => void;
 }
+
+// ---------- Avisos (tomar_avisos) ----------
+
+/**
+ * La última restauración que se guardó mientras no había ventana. `de_juego`
+ * va en snake_case (llega de Rust) y dice si la sesión que terminó era de un
+ * juego (`true`) o de "Aplicar" (`false`).
+ */
+export interface RestauracionAviso {
+  motivo: string;
+  modo: Modo;
+  de_juego: boolean;
+}
+
+/**
+ * Lo que devuelve `tomar_avisos`: lo que pasó mientras React no escuchaba
+ * (la ventana estaba destruida). Se pide una vez al montar, después de
+ * suscribirse. `salir` = quedó un "Salir" pendiente desde la bandeja.
+ */
+export interface Avisos {
+  salir: boolean;
+  restauracion: RestauracionAviso | null;
+  error: ErrorApp | null;
+}

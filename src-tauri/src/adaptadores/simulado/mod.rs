@@ -2,6 +2,7 @@
 //! No tocan la pantalla real, ni el disco, ni abren o miran procesos.
 
 mod atajo_simulado;
+mod control_ventana_simulado;
 mod inicio_simulado;
 mod lanzador_simulado;
 mod notificador_memoria;
@@ -17,6 +18,7 @@ mod vigilante_simulado;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub use atajo_simulado::AtajoSimulado;
+pub use control_ventana_simulado::ControlVentanaSimulado;
 pub use inicio_simulado::{InicioSimulado, RUTA_EXE_DEMO};
 pub use lanzador_simulado::LanzadorSimulado;
 pub use notificador_memoria::NotificadorMemoria;

@@ -9,7 +9,7 @@
 //   `error` o una acción que falla, se vuelve a leer `estado_sesion` (y
 //   `marcaPantalla` avisa que se relea el modo). También al volver a la
 //   ventana (foco), por si la sesión cambió sin avisar.
-// - La X la maneja Rust (con un juego oculta la ventana en la bandeja).
+// - La X la maneja Rust (con un juego cierra la ventana y la app sigue en la bandeja).
 // - "Salir" desde la bandeja con una sesión activa llega como
 //   `salir-solicitado`: se pregunta aquí y, si se confirma, se llama a `salir`.
 
@@ -34,9 +34,10 @@ import {
   jugar as jugarApi,
   restaurar as restaurarApi,
   salir as salirApi,
+  tomarAvisos,
 } from "../modelo/api";
 import { normalizarError } from "../modelo/errores";
-import type { EstadoSesion, Modo, Sesion } from "../modelo/tipos";
+import type { Avisos, EstadoSesion, Modo, Sesion } from "../modelo/tipos";
 import { INICIAL, esSesionDeJuego, reducir, type EstadoReducer } from "./sesionReducer";
 
 const SALIR_CON_JUEGO =
@@ -70,19 +71,47 @@ export function SesionProvider({ children }: { children: ReactNode }) {
   const enCurso = useRef(false);
   // Solo se aplica la respuesta de la lectura más nueva.
   const turno = useRef(0);
+  // Última sesión conocida, al día en cada render. Sirve para decidir el
+  // `salir` de los avisos cuando `refrescar` no devolvió sesión (fallo o turno
+  // viejo): su lectura ya borró `salir` en Rust, así que no se puede perder.
+  const sesionRef = useRef<Sesion | null>(null);
+  sesionRef.current = estado.sesion;
 
   // Pregunta de "Salir" desde la bandeja. No se cierra sola si la sesión
   // termina mientras está abierta: el usuario pidió salir.
   const [salirPendiente, setSalirPendiente] = useState(false);
 
-  const refrescar = useCallback(async () => {
+  // Devuelve la sesión leída, o `null` si la lectura falló o quedó vieja por el
+  // `turno` (así el montaje puede decidir el `salir` de los avisos).
+  const refrescar = useCallback(async (): Promise<Sesion | null> => {
     const mio = ++turno.current;
     try {
       const sesion = await estadoSesion();
-      if (mio === turno.current) despachar({ tipo: "sesion-leida", sesion });
+      if (mio !== turno.current) return null;
+      despachar({ tipo: "sesion-leida", sesion });
+      return sesion;
     } catch (e) {
       if (mio === turno.current) despachar({ tipo: "lectura-fallo", error: normalizarError(e) });
+      return null;
     }
+  }, []);
+
+  // Aplica lo que devolvió `tomar_avisos`. Solo suma (nunca apaga `salir`), así
+  // repetirlo o aplicar unos avisos vacíos no pisa nada —clave con StrictMode—.
+  const aplicarAvisos = useCallback((avisos: Avisos, sesion: Sesion | null) => {
+    if (avisos.error) despachar({ tipo: "error-evento", error: avisos.error, enCurso: false });
+    if (avisos.restauracion) {
+      despachar({
+        tipo: "restauracion-aviso",
+        restauracion: {
+          motivo: avisos.restauracion.motivo,
+          deJuego: avisos.restauracion.de_juego,
+        },
+      });
+    }
+    // Si `refrescar` no devolvió sesión, se usa la última conocida en la ref.
+    const sesionActual = sesion ?? sesionRef.current;
+    if (avisos.salir && sesionActual?.activa === true) setSalirPendiente(true);
   }, []);
 
   // ---------- Suscripción única ----------
@@ -124,7 +153,23 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     suscripcion.catch((e: unknown) =>
       si(() => despachar({ tipo: "accion-fallo", error: normalizarError(e) })),
     );
-    void refrescar();
+    // Con los 6 listeners ya puestos: leer la sesión y, enseguida, pedir los
+    // avisos que se guardaron sin ventana y aplicarlos. Solo si la suscripción
+    // quedó bien, para no marcar `react_escucha` en Rust sin estar escuchando.
+    // `aplicarAvisos` no va detrás de `activo`: en StrictMode el primer montaje
+    // es el único que recibe los avisos (el segundo los ve vacíos), y su
+    // despacho tiene que sobrevivir a su propio cleanup.
+    void suscripcion.then(
+      async () => {
+        const sesion = await refrescar();
+        try {
+          aplicarAvisos(await tomarAvisos(), sesion);
+        } catch {
+          // tomar_avisos falló: la app sigue normal.
+        }
+      },
+      () => {},
+    );
     return () => {
       activo = false;
       void suscripcion.then(
@@ -132,7 +177,7 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         () => {},
       );
     };
-  }, [refrescar]);
+  }, [refrescar, aplicarAvisos]);
 
   // ---------- Relectura al volver a la ventana ----------
   // Evento del DOM (no de Tauri). Usa el mismo turno que el resto: una

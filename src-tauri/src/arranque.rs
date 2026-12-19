@@ -24,8 +24,8 @@ pub fn es_arranque_oculto(minimizado: bool, activacion_oculta: bool) -> bool {
     minimizado || activacion_oculta
 }
 
-/// ¿Se muestra la ventana al arrancar? La ventana nace oculta
-/// (`"visible": false`). Se muestra siempre, salvo cuando el arranque es oculto
+/// ¿Se muestra la ventana al arrancar? No existe hasta que se crea
+/// (`"create": false`). Se crea y se muestra siempre, salvo cuando el arranque es oculto
 /// (ver [`es_arranque_oculto`]) **y** la bandeja se creó bien: ahí queda solo
 /// en la bandeja. Si la bandeja falló, se muestra igual (red de seguridad:
 /// nunca dejar al usuario sin ninguna UI).

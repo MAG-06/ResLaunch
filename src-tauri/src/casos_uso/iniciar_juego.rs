@@ -34,7 +34,9 @@ use crate::dominio::{
     ConjuntoJuego, ErrorApp, Evento, Juego, JuegoCerrado, JuegoDetectado, Motivo, Sesion,
     SesionIniciada, appid_de_lanzamiento, genericos_en, procesos_del_juego,
 };
-use crate::puertos::{Lanzador, Notificador, Pantalla, RepoJuegos, RepoSesion, Steam, Vigilante};
+use crate::puertos::{
+    ControlVentana, Lanzador, Notificador, Pantalla, RepoJuegos, RepoSesion, Steam, Vigilante,
+};
 
 /// Cada cuántos intentos se avisa en stderr mientras se espera el proceso.
 const AVISAR_CADA: u32 = 5;
@@ -81,6 +83,8 @@ pub struct PuertosJuego {
     pub vigilante: Arc<dyn Vigilante + Send + Sync>,
     pub notificador: Arc<dyn Notificador + Send + Sync>,
     pub steam: Arc<dyn Steam + Send + Sync>,
+    /// Para que la ventana se vaya sola a la bandeja al detectar el juego.
+    pub control_ventana: Arc<dyn ControlVentana + Send + Sync>,
 }
 
 pub struct IniciarJuego {
@@ -91,6 +95,7 @@ pub struct IniciarJuego {
     vigilante: Arc<dyn Vigilante + Send + Sync>,
     notificador: Arc<dyn Notificador + Send + Sync>,
     steam: Arc<dyn Steam + Send + Sync>,
+    control_ventana: Arc<dyn ControlVentana + Send + Sync>,
     aplicar: AplicarModo,
     terminar: Arc<TerminarSesion>,
     restaurar: Restaurar,
@@ -112,6 +117,7 @@ impl IniciarJuego {
             vigilante,
             notificador,
             steam,
+            control_ventana,
         } = puertos;
         Self {
             aplicar: AplicarModo::new(pantalla.clone(), repo.clone()),
@@ -121,6 +127,7 @@ impl IniciarJuego {
                 repo.clone(),
                 notificador.clone(),
                 control.clone(),
+                control_ventana.clone(),
             ),
             pantalla,
             repo,
@@ -129,6 +136,7 @@ impl IniciarJuego {
             vigilante,
             notificador,
             steam,
+            control_ventana,
             control,
             tiempos,
         }
@@ -199,6 +207,9 @@ impl IniciarJuego {
                     monitor_id,
                     modo_aplicado: modo,
                 }));
+            // Empieza una partida: apaga una espera de ocultar que hubiera
+            // quedado armada de la partida anterior (ver `MaquinaVentana`).
+            self.control_ventana.sesion_iniciada();
             let vigilancia = Vigilancia {
                 juego_id: juego.id.clone(),
                 objetivo,
@@ -206,6 +217,7 @@ impl IniciarJuego {
                 repo: self.repo.clone(),
                 vigilante: self.vigilante.clone(),
                 notificador: self.notificador.clone(),
+                control_ventana: self.control_ventana.clone(),
                 terminar: self.terminar.clone(),
                 control: self.control.clone(),
                 tiempos: self.tiempos,
@@ -217,6 +229,9 @@ impl IniciarJuego {
     /// `detener()`: siempre devuelve la sesión inactiva. Si restaurar falla
     /// (`FALLO_RESTAURAR`), la vigilancia sigue para que pueda terminar sola.
     pub fn detener(&self) -> Result<Sesion, ErrorApp> {
+        // `Restaurar` ya avisa `sesion_terminada` al control de la ventana
+        // (apaga una espera de ocultar que quedara armada), así que aquí no se
+        // repite.
         self.restaurar.ejecutar(Origen::Detener)
     }
 
@@ -305,6 +320,7 @@ struct Vigilancia {
     repo: Arc<dyn RepoSesion + Send + Sync>,
     vigilante: Arc<dyn Vigilante + Send + Sync>,
     notificador: Arc<dyn Notificador + Send + Sync>,
+    control_ventana: Arc<dyn ControlVentana + Send + Sync>,
     terminar: Arc<TerminarSesion>,
     control: Arc<ControlSesion>,
     tiempos: TiemposVigilancia,
@@ -339,6 +355,8 @@ impl Vigilancia {
                     juego_id: self.juego_id.clone(),
                     pid,
                 }));
+            // La ventana se va sola a la bandeja (una vez por partida).
+            self.control_ventana.al_detectar_juego();
         });
         if !vigente {
             return;
@@ -428,6 +446,8 @@ impl Vigilancia {
                     juego_id: self.juego_id.clone(),
                     pid,
                 }));
+            // La ventana se va sola a la bandeja (una vez por partida).
+            self.control_ventana.al_detectar_juego();
         });
         if !vigente {
             return;
@@ -618,6 +638,10 @@ impl Vigilancia {
     /// avisar. Con `Motivo::Error` es el caso `PROCESO_NO_DETECTADO`.
     fn finalizar(&self, motivo: Motivo, antes: Option<Evento>) {
         self.si_vigente(|| {
+            // La partida termina: apaga una espera de ocultar que quedara
+            // armada (solo si esta vigilancia sigue vigente, para no pisar una
+            // partida nueva).
+            self.control_ventana.sesion_terminada();
             if let Some(evento) = antes {
                 self.notificador.emitir(evento);
             }
@@ -650,8 +674,9 @@ impl Vigilancia {
 mod tests {
     use super::*;
     use crate::adaptadores::simulado::{
-        LanzadorSimulado, Llamadas, NotificadorMemoria, PantallaSimulada, RUTA_STEAM_SIMULADO,
-        RepoJuegosMemoria, RepoSesionMemoria, SteamSimulado, Vida, VigilanteSimulado,
+        ControlVentanaSimulado, LanzadorSimulado, Llamadas, NotificadorMemoria, PantallaSimulada,
+        RUTA_STEAM_SIMULADO, RepoJuegosMemoria, RepoSesionMemoria, SteamSimulado, Vida,
+        VigilanteSimulado,
     };
     use crate::dominio::{Juego, Modo, ModoRestaurado};
     use crate::registro::pruebas;
@@ -673,6 +698,7 @@ mod tests {
         lanzador: Arc<LanzadorSimulado>,
         vigilante: Arc<VigilanteSimulado>,
         notificador: Arc<NotificadorMemoria>,
+        ventana: Arc<ControlVentanaSimulado>,
         caso: IniciarJuego,
     }
 
@@ -733,6 +759,7 @@ mod tests {
         let lanzador = Arc::new(LanzadorSimulado::new(exes_lanzables));
         let vigilante = Arc::new(VigilanteSimulado::new());
         let notificador = Arc::new(NotificadorMemoria::default());
+        let ventana = Arc::new(ControlVentanaSimulado::new());
         let caso = IniciarJuego::new(
             PuertosJuego {
                 pantalla: pantalla.clone(),
@@ -742,6 +769,7 @@ mod tests {
                 vigilante: vigilante.clone(),
                 notificador: notificador.clone(),
                 steam,
+                control_ventana: ventana.clone(),
             },
             Arc::new(ControlSesion::new()),
             tiempos,
@@ -752,6 +780,7 @@ mod tests {
             lanzador,
             vigilante,
             notificador,
+            ventana,
             caso,
         }
     }
@@ -849,6 +878,80 @@ mod tests {
         assert_eq!(
             e.lanzador.lanzados(),
             vec![(RepoJuegosMemoria::RUTA_DEMO.into(), String::new())]
+        );
+    }
+
+    #[test]
+    fn al_detectar_el_juego_la_ventana_se_oculta_una_vez() {
+        let e = entorno(rapido());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 3, Some(6))]);
+        jugar_y_esperar(&e);
+        assert_eq!(
+            e.ventana.detectar_llamado(),
+            1,
+            "la ventana se va sola una sola vez por partida"
+        );
+    }
+
+    #[test]
+    fn si_el_juego_no_se_detecta_la_ventana_no_se_oculta() {
+        let e = entorno(rapido());
+        jugar_y_esperar(&e);
+        assert_eq!(e.ventana.detectar_llamado(), 0);
+    }
+
+    #[test]
+    fn el_relanzamiento_no_vuelve_a_ocultar_la_ventana() {
+        let e = entorno(lento());
+        e.vigilante.programar(
+            PROCESO,
+            vec![Vida::new(100, 1, Some(3)), Vida::new(200, 3, None)],
+        );
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(esperar_pid(&e, 200), "se relanzó con otro pid");
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+
+        assert_eq!(
+            e.ventana.detectar_llamado(),
+            1,
+            "cambiar de pid no vuelve a ocultar la ventana"
+        );
+    }
+
+    #[test]
+    fn al_jugar_se_avisa_al_control_y_al_terminar_tambien() {
+        let e = entorno(rapido());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 3, Some(6))]);
+        jugar_y_esperar(&e);
+        assert_eq!(e.ventana.sesion_iniciada_llamado(), 1, "empezó una partida");
+        assert_eq!(e.ventana.detectar_llamado(), 1);
+        assert_eq!(
+            e.ventana.sesion_terminada_llamado(),
+            1,
+            "al cerrarse el juego se avisa el fin de la sesión"
+        );
+    }
+
+    #[test]
+    fn detener_avisa_al_control_que_termino_la_sesion() {
+        let e = entorno(lento());
+        e.vigilante
+            .programar(PROCESO, vec![Vida::new(100, 1, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2), "detectado");
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+
+        assert_eq!(e.ventana.sesion_iniciada_llamado(), 1);
+        assert_eq!(
+            e.ventana.sesion_terminada_llamado(),
+            1,
+            "detener avisa el fin de la sesión una vez"
         );
     }
 
@@ -1045,6 +1148,7 @@ mod tests {
                 vigilante: Arc::new(VigilanteSimulado::new()),
                 notificador: Arc::new(NotificadorMemoria::default()),
                 steam: Arc::new(SteamSimulado::con_juegos()),
+                control_ventana: Arc::new(ControlVentanaSimulado::new()),
             },
             Arc::new(ControlSesion::new()),
             rapido(),
@@ -1653,7 +1757,7 @@ mod tests {
         // El lanzador (Boot) se detecta primero y muere en el 4; nada vivo en
         // el 4, y en la segunda oportunidad (tras la gracia, intento 5) aparece
         // el juego. No restaura, pasa el pid de Boot a Game y no emite nada
-        // nuevo. (El concurrente —dos vivos a la vez— lo cubre otro test; acá
+        // nuevo. (El concurrente —dos vivos a la vez— lo cubre otro test; aquí
         // hay un hueco sin ningún proceso del conjunto, como un relanzamiento.)
         let e = entorno_steam(steam_con(vec!["Boot.exe", "Game.exe"]), lento());
         e.vigilante

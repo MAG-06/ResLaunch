@@ -249,7 +249,7 @@ impl Instancia {
     }
 
     /// Arranca el hilo que espera avisos de otras copias y muestra la ventana.
-    /// Hay que llamarlo después de `build()` (la ventana ya existe).
+    /// Hay que llamarlo después de `build()` (el estado de la app ya está listo).
     pub fn escuchar(&self, app: AppHandle) {
         if self.evento == 0 {
             registrar!("[instancia] sin evento: no se escucha a otras copias");

@@ -35,15 +35,17 @@ use std::time::Duration;
 use tauri::{AppHandle, State};
 
 use crate::casos_uso::{
-    AplicarModo, Consultas, ConsultasSteam, ControlSesion, GestionarInicio, GestionarJuegos,
-    IniciarJuego, Origen, PuertosJuego, RecuperarSesion, Restaurar, TerminarSesion,
-    TiemposVigilancia, TrabajadorAtajo,
+    AplicarModo, Avisos, Buzon, Consultas, ConsultasSteam, ControlSesion, GestionarInicio,
+    GestionarJuegos, IniciarJuego, Origen, PuertosJuego, RecuperarSesion, Restaurar,
+    TerminarSesion, TiemposVigilancia, TrabajadorAtajo,
 };
 use crate::dominio::{
     AccionSalir, BibliotecaSteam, ErrorApp, EstadoAtajo, EstadoInicio, Evento, Juego, JuegoEntrada,
     Modo, Monitor, SalirSolicitado, Sesion, TipoSesion, Ventana,
 };
-use crate::puertos::{Atajo, Inicio, Notificador, RepoPortadas, SelectorArchivos, Steam, Ventanas};
+use crate::puertos::{
+    Atajo, ControlVentana, Inicio, Notificador, RepoPortadas, SelectorArchivos, Ventanas,
+};
 
 /// Cuánto se espera el turno al cerrar la app antes de saltarse la limpieza.
 const ESPERA_AL_SALIR: Duration = Duration::from_millis(300);
@@ -70,6 +72,11 @@ pub struct Estado {
     /// vigilancia y el del atajo.
     control: Arc<ControlSesion>,
     notificador: Arc<dyn Notificador + Send + Sync>,
+    /// Lo que pasó mientras React no escuchaba (restauración, error, salir).
+    /// Lo entrega `tomar_avisos` al montar.
+    buzon: Arc<Buzon>,
+    /// Crea/destruye la ventana y su WebView. En la bandeja no hay ninguna.
+    control_ventana: Arc<dyn ControlVentana + Send + Sync>,
     /// El atajo de emergencia, para pararlo al salir.
     atajo: Mutex<Option<Arc<dyn Atajo + Send + Sync>>>,
     /// Lo que respondió `Atajo::iniciar`.
@@ -82,19 +89,25 @@ impl Estado {
         selector: Arc<dyn SelectorArchivos + Send + Sync>,
         portadas: Arc<dyn RepoPortadas + Send + Sync>,
         inicio: Arc<dyn Inicio + Send + Sync>,
-        steam: Arc<dyn Steam + Send + Sync>,
         ventanas: Arc<dyn Ventanas + Send + Sync>,
+        buzon: Arc<Buzon>,
         tiempos: TiemposVigilancia,
     ) -> Self {
         let control = Arc::new(ControlSesion::new());
+        // `steam` y `control_ventana` ya vienen en `puertos`: se toman de ahí
+        // (y no como argumentos aparte) para no inflar la firma.
         let PuertosJuego {
             pantalla,
             repo,
             juegos,
             lanzador,
             notificador,
+            steam,
+            control_ventana,
             ..
         } = &puertos;
+        let steam = steam.clone();
+        let control_ventana = control_ventana.clone();
         let gestionar = GestionarJuegos::new(
             juegos.clone(),
             repo.clone(),
@@ -113,17 +126,36 @@ impl Estado {
                 repo.clone(),
                 notificador.clone(),
                 control.clone(),
+                control_ventana.clone(),
             )),
-            recuperar: RecuperarSesion::new(pantalla.clone(), repo.clone(), notificador.clone()),
+            recuperar: RecuperarSesion::new(
+                pantalla.clone(),
+                repo.clone(),
+                notificador.clone(),
+                buzon.clone(),
+            ),
             notificador: notificador.clone(),
             jugar: IniciarJuego::new(puertos, control.clone(), tiempos),
             gestionar,
             inicio: GestionarInicio::new(inicio),
             selector,
             control,
+            buzon,
+            control_ventana,
             atajo: Mutex::new(None),
             atajo_registrado: AtomicBool::new(false),
         }
+    }
+
+    /// La ventana y su WebView (para la X, el foco y mostrar desde la bandeja).
+    pub fn control(&self) -> &Arc<dyn ControlVentana + Send + Sync> {
+        &self.control_ventana
+    }
+
+    /// Lo que React pide al montar: los avisos que se guardaron sin ventana.
+    /// Desde esta llamada, Rust considera que React escucha.
+    pub fn tomar_avisos(&self) -> Avisos {
+        self.buzon.tomar()
     }
 
     /// Al arrancar (desde `setup`, después de `recuperar_al_arrancar`):
@@ -237,9 +269,20 @@ pub async fn aplicar_modo(
     monitor_id: String,
     modo: Modo,
 ) -> Result<Sesion, ErrorApp> {
+    // "Aplicar" es otra partida que no es de juego: su restauración irá con
+    // `de_juego: false` y se limpian los avisos de la anterior.
+    estado.buzon.nueva_partida(false);
     estado
         .control
         .con_turno(|_| estado.aplicar.ejecutar(&monitor_id, modo))
+}
+
+/// Lo que React pide al montar (después de suscribirse): los avisos que se
+/// guardaron mientras no había WebView —última restauración, último error y si
+/// quedó un "Salir" pendiente—. Entrega una sola vez y limpia. Nunca da error.
+#[tauri::command]
+pub fn tomar_avisos(estado: State<'_, Estado>) -> Avisos {
+    estado.tomar_avisos()
 }
 
 /// Responde la sesión inactiva. Sin evento, salvo con datos dañados
@@ -409,11 +452,12 @@ pub async fn poner_inicio(
 mod tests {
     use super::*;
     use crate::adaptadores::simulado::{
-        AtajoSimulado, InicioSimulado, LanzadorSimulado, NotificadorMemoria, PantallaSimulada,
-        RepoJuegosMemoria, RepoPortadasMemoria, RepoSesionMemoria, SelectorArchivosSimulado,
-        SteamSimulado, VentanasSimulado, VigilanteSimulado,
+        AtajoSimulado, ControlVentanaSimulado, InicioSimulado, LanzadorSimulado,
+        NotificadorMemoria, PantallaSimulada, RepoJuegosMemoria, RepoPortadasMemoria,
+        RepoSesionMemoria, SelectorArchivosSimulado, SteamSimulado, VentanasSimulado,
+        VigilanteSimulado,
     };
-    use crate::casos_uso::AplicarModo;
+    use crate::casos_uso::{AplicarModo, Buzon, NotificadorBuzon, RestauracionAviso};
     use crate::dominio::{Evento, Modo, Motivo};
     use crate::puertos::{Pantalla, RepoSesion};
 
@@ -421,6 +465,7 @@ mod tests {
         pantalla: Arc<PantallaSimulada>,
         repo: Arc<RepoSesionMemoria>,
         notificador: Arc<NotificadorMemoria>,
+        buzon: Arc<Buzon>,
         estado: Estado,
     }
 
@@ -428,6 +473,9 @@ mod tests {
         let pantalla = Arc::new(PantallaSimulada::new());
         let repo = Arc::new(RepoSesionMemoria::default());
         let notificador = Arc::new(NotificadorMemoria::default());
+        let buzon = Arc::new(Buzon::new());
+        // Como en producción: los eventos pasan por el buzón antes de emitirse.
+        let notificador_buzon = Arc::new(NotificadorBuzon::new(notificador.clone(), buzon.clone()));
         let estado = Estado::new(
             PuertosJuego {
                 pantalla: pantalla.clone(),
@@ -435,20 +483,22 @@ mod tests {
                 juegos: Arc::new(RepoJuegosMemoria::con_ejemplos()),
                 lanzador: Arc::new(LanzadorSimulado::new(&[])),
                 vigilante: Arc::new(VigilanteSimulado::new()),
-                notificador: notificador.clone(),
+                notificador: notificador_buzon,
                 steam: Arc::new(SteamSimulado::con_juegos()),
+                control_ventana: Arc::new(ControlVentanaSimulado::new()),
             },
             Arc::new(SelectorArchivosSimulado::new()),
             Arc::new(RepoPortadasMemoria::new()),
             Arc::new(InicioSimulado::new()),
-            Arc::new(SteamSimulado::con_juegos()),
             Arc::new(VentanasSimulado::new()),
+            buzon.clone(),
             TiemposVigilancia::default(),
         );
         Entorno {
             pantalla,
             repo,
             notificador,
+            buzon,
             estado,
         }
     }
@@ -653,6 +703,31 @@ mod tests {
         e.estado.accion_bandeja();
         assert!(e.notificador.eventos().is_empty());
         assert_eq!(e.pantalla.cambios(), 0);
+    }
+
+    #[test]
+    fn tomar_avisos_entrega_lo_que_paso_sin_ventana_y_limpia() {
+        let e = entorno();
+        // Como una sesión de juego en curso (sesion-iniciada marca de_juego).
+        e.buzon.nueva_partida(true);
+        guardar(&e, Some("brawl"));
+
+        // Pasa algo sin ventana: se detiene desde la bandeja.
+        e.estado.accion_bandeja();
+
+        let avisos = e.estado.tomar_avisos();
+        assert_eq!(
+            avisos.restauracion,
+            Some(RestauracionAviso {
+                motivo: Motivo::Detener,
+                modo: Modo::new(1920, 1080, 60),
+                de_juego: true,
+            })
+        );
+        assert!(
+            e.estado.tomar_avisos().restauracion.is_none(),
+            "se entrega una sola vez"
+        );
     }
 
     #[test]

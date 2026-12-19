@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use super::{ControlSesion, Fin, TerminarSesion};
 use crate::dominio::{ErrorApp, Evento, Motivo, Sesion};
-use crate::puertos::{Notificador, Pantalla, RepoSesion};
+use crate::puertos::{ControlVentana, Notificador, Pantalla, RepoSesion};
 
 /// Quién pidió restaurar (decide el evento).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,7 @@ pub struct Restaurar {
     terminar: TerminarSesion,
     notificador: Arc<dyn Notificador + Send + Sync>,
     control: Arc<ControlSesion>,
+    control_ventana: Arc<dyn ControlVentana + Send + Sync>,
 }
 
 impl Restaurar {
@@ -55,11 +56,13 @@ impl Restaurar {
         repo: Arc<dyn RepoSesion + Send + Sync>,
         notificador: Arc<dyn Notificador + Send + Sync>,
         control: Arc<ControlSesion>,
+        control_ventana: Arc<dyn ControlVentana + Send + Sync>,
     ) -> Self {
         Self {
             terminar: TerminarSesion::new(pantalla, repo),
             notificador,
             control,
+            control_ventana,
         }
     }
 
@@ -71,6 +74,11 @@ impl Restaurar {
 
     /// Lo mismo, pero dice si se terminó algo (`None` = no había sesión).
     pub fn terminar(&self, origen: Origen) -> Result<Option<Fin>, ErrorApp> {
+        // La sesión termina (o ya no había): apaga una espera de ocultar que
+        // quedara armada, en todo camino que restaura (bandeja, comando
+        // `restaurar`, atajo, `detener`), sin depender de leer el estado
+        // después.
+        self.control_ventana.sesion_terminada();
         self.control.con_turno(|turno| {
             let fin = self.terminar.terminar()?;
             turno.cortar_vigilancia();
@@ -93,7 +101,9 @@ impl Restaurar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adaptadores::simulado::{NotificadorMemoria, PantallaSimulada, RepoSesionMemoria};
+    use crate::adaptadores::simulado::{
+        ControlVentanaSimulado, NotificadorMemoria, PantallaSimulada, RepoSesionMemoria,
+    };
     use crate::casos_uso::AplicarModo;
     use crate::dominio::Modo;
 
@@ -106,6 +116,7 @@ mod tests {
         repo: Arc<RepoSesionMemoria>,
         notificador: Arc<NotificadorMemoria>,
         control: Arc<ControlSesion>,
+        ventana: Arc<ControlVentanaSimulado>,
         caso: Restaurar,
     }
 
@@ -114,17 +125,20 @@ mod tests {
         let repo = Arc::new(RepoSesionMemoria::default());
         let notificador = Arc::new(NotificadorMemoria::default());
         let control = Arc::new(ControlSesion::new());
+        let ventana = Arc::new(ControlVentanaSimulado::new());
         Entorno {
             caso: Restaurar::new(
                 pantalla.clone(),
                 repo.clone(),
                 notificador.clone(),
                 control.clone(),
+                ventana.clone(),
             ),
             pantalla,
             repo,
             notificador,
             control,
+            ventana,
         }
     }
 
@@ -142,6 +156,27 @@ mod tests {
 
         assert_eq!(e.pantalla.modo_actual(ID).unwrap(), ORIGINAL);
         assert!(e.notificador.eventos().is_empty());
+    }
+
+    #[test]
+    fn restaurar_avisa_al_control_que_termino_la_sesion() {
+        // Todo camino que restaura (bandeja, comando, atajo, detener) apaga la
+        // espera de ocultar, sin depender de leer el estado después: incluso
+        // sin sesión activa, el aviso va.
+        for origen in [
+            Origen::Restaurar,
+            Origen::Detener,
+            Origen::Atajo,
+            Origen::Bandeja,
+        ] {
+            let e = entorno();
+            e.caso.ejecutar(origen).unwrap();
+            assert_eq!(
+                e.ventana.sesion_terminada_llamado(),
+                1,
+                "{origen:?} avisa el fin de la sesión al control"
+            );
+        }
     }
 
     #[test]

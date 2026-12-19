@@ -3,10 +3,17 @@
 //! - Corre en un **hilo propio** que inicia COM como STA y lo cierra al
 //!   terminar; quien llama espera con `join`. Así no se toca el COM del hilo
 //!   de la ventana (WebView2) ni se deja un hilo del runtime marcado como STA.
-//! - Con `padre`, el diálogo es modal sobre esa ventana: la deja
-//!   deshabilitada mientras está abierto (no se puede hacer clic detrás ni
-//!   abrir un segundo diálogo). El dueño vive en otro hilo; Windows une sus
-//!   colas de entrada mientras tanto. Sin `padre`, se abre suelto.
+//! - El dueño (`padre`) se pide a [`ControlVentana`] **en el momento** de
+//!   abrir, no al construir: como la ventana se destruye y se recrea, su
+//!   `HWND` cambia, y el diálogo tiene que ser modal sobre la de ahora. Con
+//!   dueño, el diálogo deja esa ventana deshabilitada mientras está abierto
+//!   (no se puede hacer clic detrás ni abrir un segundo diálogo). El dueño
+//!   vive en otro hilo; Windows une sus colas de entrada mientras tanto. Sin
+//!   ventana (`None`), se abre suelto.
+//! - Mientras el diálogo está abierto se avisa a [`ControlVentana`]
+//!   (`dialogo(true/false)`): así la ventana no se destruye con un diálogo
+//!   suyo abierto (el aviso de cierre va sí o sí, aunque el hilo entre en
+//!   pánico).
 //! - Uno a la vez, entre `elegir_exe` y `elegir_imagen`: si ya hay un
 //!   diálogo abierto (p. ej. una segunda llamada desde otra ventana que el
 //!   modal no bloquea), la nueva devuelve `None`.
@@ -16,6 +23,7 @@
 //!   detalle al registro.
 
 use std::ffi::c_void;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
@@ -31,7 +39,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{HRESULT, PCWSTR, w};
 
-use crate::puertos::SelectorArchivos;
+use crate::puertos::{ControlVentana, SelectorArchivos};
 
 /// Qué muestra el diálogo.
 struct Filtro {
@@ -57,17 +65,15 @@ static FILTRO_IMAGEN: Filtro = Filtro {
 };
 
 pub struct SelectorArchivosWindows {
-    /// `HWND` de la ventana dueña como número (`HWND` no es `Send`).
-    padre: Option<isize>,
+    /// Da el `HWND` de la ventana de ahora y marca el diálogo abierto/cerrado.
+    control: Arc<dyn ControlVentana + Send + Sync>,
     abierto: UnoALaVez,
 }
 
 impl SelectorArchivosWindows {
-    /// `padre`: el `HWND` de la ventana principal (como `isize`), o `None`
-    /// para abrir el diálogo sin dueño.
-    pub fn new(padre: Option<isize>) -> Self {
+    pub fn new(control: Arc<dyn ControlVentana + Send + Sync>) -> Self {
         Self {
-            padre,
+            control,
             abierto: UnoALaVez::default(),
         }
     }
@@ -89,7 +95,11 @@ impl SelectorArchivosWindows {
             registrar!("[selector] ya hay un diálogo abierto; se ignora la llamada");
             return None;
         };
-        let padre = self.padre;
+        // Dueño de ahora (la ventana pudo recrearse) y aviso de "diálogo
+        // abierto" para que no se destruya debajo; el cierre va sí o sí.
+        let padre = self.control.hwnd();
+        self.control.dialogo(true);
+        let _cerrar = GuardiaDialogo(&*self.control);
         let hilo = thread::Builder::new()
             .name("reslaunch-dialogo".into())
             .spawn(move || abrir_dialogo(padre, filtro));
@@ -170,6 +180,15 @@ unsafe fn mostrar(padre: Option<isize>, filtro: &Filtro) -> windows::core::Resul
                 Ok(None)
             }
         }
+    }
+}
+
+/// Avisa a [`ControlVentana`] que el diálogo se cerró, pase lo que pase.
+struct GuardiaDialogo<'a>(&'a (dyn ControlVentana + Send + Sync));
+
+impl Drop for GuardiaDialogo<'_> {
+    fn drop(&mut self) {
+        self.0.dialogo(false);
     }
 }
 
