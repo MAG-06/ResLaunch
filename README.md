@@ -245,6 +245,16 @@ ResLaunch puede arrancar junto con Windows, al iniciar sesión en tu usuario. Vi
 - El inicio con Windows es solo para tu usuario y no necesita permisos de administrador.
 - Si lo apagaste desde el **Administrador de tareas** (pestaña *Aplicaciones de arranque*), el switch se ve en **OFF** y en gris, con un aviso: Windows lo tiene apagado y hay que volver a prenderlo desde ahí (la app no puede hacerlo por ti).
 
+## Armar la carpeta del paquete
+
+Para repartir ResLaunch como paquete de Windows, primero se arma su carpeta con el script `msix\preparar.cmd`, que compila la app y copia el ejecutable, el manifiesto y los íconos en `dist-msix\`:
+
+```powershell
+msix\preparar.cmd release
+```
+
+Usa `debug` en vez de `release` para una versión de prueba. El script no empaqueta ni instala nada: a partir de esa carpeta, el paquete se arma con la herramienta winapp CLI.
+
 ## Comandos de verificación
 
 En `src-tauri/`:

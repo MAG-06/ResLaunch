@@ -53,7 +53,7 @@ struct Adaptadores {
 /// Hay dos monitores: "Pantalla 1" (`\\.\DISPLAY1`, con modelo) y
 /// "Pantalla 2" (`\\.\DISPLAY2`, 1280x1024, sin modelo).
 #[cfg(feature = "simulado")]
-fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
+fn crear_adaptadores(_app: &tauri::App, _empaquetada: bool) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::simulado::{
         AtajoSimulado, InicioSimulado, LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria,
         RepoPortadasMemoria, RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
@@ -89,18 +89,40 @@ fn crear_adaptadores(_app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
     })
 }
 
-/// Real: WinAPI + `app_data_dir()` (`%APPDATA%\com.reslaunch.app\`) con
-/// `sesion.json`, `games.json` y la carpeta `portadas\`.
+/// Real: WinAPI + la carpeta de datos con `sesion.json`, `games.json` y
+/// `portadas\`. Normal: `%APPDATA%\com.reslaunch.app\` (como siempre).
+/// Empaquetada: `LocalState` del paquete, con copia inicial la 1.ª vez.
 #[cfg(all(windows, not(feature = "simulado")))]
-fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
+fn crear_adaptadores(app: &tauri::App, empaquetada: bool) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::json::{RepoJuegosJson, RepoPortadasDisco, RepoSesionJson};
     use adaptadores::windows::{
-        AtajoWindows, InicioWindows, LanzadorWindows, PantallaWindows, SelectorArchivosWindows,
-        VigilanteWindows,
+        AtajoWindows, InicioStartup, InicioWindows, LanzadorWindows, PantallaWindows,
+        SelectorArchivosWindows, VigilanteWindows, carpeta_datos, copia_inicial,
     };
 
-    let carpeta = app.path().app_data_dir()?;
+    // Tauri vive solo aquí: `lib.rs` resuelve la ruta normal y la pasa.
+    let dir_normal = app.path().app_data_dir()?;
+    // Normal: `%APPDATA%\com.reslaunch.app` como siempre. Empaquetada:
+    // `LocalState`. Empaquetada sin poder resolver LocalState → error (no abre).
+    let carpeta = carpeta_datos(empaquetada, &dir_normal)?;
     std::fs::create_dir_all(&carpeta)?;
+
+    // Copia inicial: solo empaquetada, tras ganar la instancia única y antes de
+    // crear los repos y de `recuperar_al_arrancar`. El origen es la carpeta de
+    // la versión normal (`dir_normal`). Mejor esfuerzo: un fallo no impide
+    // abrir, solo queda en el registro.
+    if empaquetada {
+        registrar_copia(&copia_inicial::copiar_si_hace_falta(&dir_normal, &carpeta));
+    }
+
+    // "Iniciar con Windows": empaquetada usa la tarea de inicio del paquete;
+    // la normal, la entrada de `Run`. Mismo contrato, caminos distintos.
+    let inicio: Arc<dyn Inicio + Send + Sync> = if empaquetada {
+        Arc::new(InicioStartup::new())
+    } else {
+        Arc::new(InicioWindows::new())
+    };
+
     Ok(Adaptadores {
         pantalla: Arc::new(PantallaWindows::new()),
         repo: Arc::new(RepoSesionJson::new(carpeta.join("sesion.json"))),
@@ -110,8 +132,23 @@ fn crear_adaptadores(app: &tauri::App) -> Result<Adaptadores, Box<dyn Error>> {
         selector: Arc::new(SelectorArchivosWindows::new(hwnd_principal(app))),
         portadas: Arc::new(RepoPortadasDisco::new(carpeta)),
         atajo: Arc::new(AtajoWindows::new()),
-        inicio: Arc::new(InicioWindows::new()),
+        inicio,
     })
+}
+
+/// Deja en el registro qué hizo la copia inicial (sin rutas del usuario).
+#[cfg(all(windows, not(feature = "simulado")))]
+fn registrar_copia(copia: &adaptadores::windows::copia_inicial::Copia) {
+    use adaptadores::windows::copia_inicial::Copia;
+    match copia {
+        Copia::Hecha { portadas } => registrar!("[copia] hecha ({portadas} portadas)"),
+        Copia::YaHabia => registrar!("[copia] no hacía falta (ya hay datos)"),
+        Copia::SinOrigen => registrar!("[copia] no había origen que copiar"),
+        Copia::OrigenInvalido => {
+            registrar!("[copia] el games.json de origen no es válido: no se copia")
+        }
+        Copia::FalloGames => registrar!("[copia] no se pudo escribir games.json en el paquete"),
+    }
 }
 
 /// `HWND` de la ventana `main` como número, para que el diálogo de elegir
@@ -136,21 +173,40 @@ fn hwnd_principal(app: &tauri::App) -> Option<isize> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // ¿Arranca oculto (inicio automático con Windows)? Se lee antes que nada.
+    // ¿Arranca por el argumento `--minimized`? Se lee antes que nada.
     let minimizado = arranque::es_minimizado(std::env::args().skip(1));
+
+    // ¿Corre dentro de un paquete MSIX? Una sola vez, al principio. Decide la
+    // carpeta de datos y la copia inicial (ambas en `crear_adaptadores`).
+    #[cfg(all(windows, not(feature = "simulado")))]
+    let empaquetada = adaptadores::windows::hay_paquete();
+    #[cfg(any(not(windows), feature = "simulado"))]
+    let empaquetada = false;
+
+    // ¿Arranca oculto (solo bandeja)? Por `--minimized` o, en el paquete,
+    // porque Windows lo lanzó como tarea de inicio. La activación se lee una
+    // sola vez, aquí, antes de la instancia única: así una 2.ª copia que lance
+    // la tarea también sale callada. En la versión normal, oculto = argumento.
+    #[cfg(all(windows, not(feature = "simulado")))]
+    let oculto = {
+        let activacion = empaquetada && adaptadores::windows::activacion_oculta();
+        arranque::es_arranque_oculto(minimizado, activacion)
+    };
+    #[cfg(any(not(windows), feature = "simulado"))]
+    let oculto = minimizado;
 
     // Instancia única: lo primero, antes de recuperar la sesión, del atajo y
     // de la bandeja, para que una 2.ª copia no toque `sesion.json` ni la
     // pantalla. `None` = esta copia debe salir (ya avisó a la 1.ª si tocaba).
     #[cfg(windows)]
-    let instancia = match adaptadores::windows::reservar(minimizado) {
+    let instancia = match adaptadores::windows::reservar(oculto) {
         Some(instancia) => instancia,
         None => return,
     };
 
     let app = tauri::Builder::default()
         .setup(move |app| {
-            let a = crear_adaptadores(app)?;
+            let a = crear_adaptadores(app, empaquetada)?;
             // Los eventos van a Tauri también en simulado.
             let puertos = PuertosJuego {
                 pantalla: a.pantalla,
@@ -177,9 +233,10 @@ pub fn run() {
             // Ícono en la bandeja, siempre. Si falla, la app sigue sin él.
             let bandeja_ok = bandeja::crear(app);
             // La ventana nace oculta (`"visible": false`). Se muestra aquí, tras
-            // recuperar la sesión, salvo que se pidiera `--minimized` y la
-            // bandeja esté (si no, se muestra para no dejar sin UI).
-            if arranque::mostrar_al_arrancar(minimizado, bandeja_ok) {
+            // recuperar la sesión, salvo que el arranque sea oculto (`--minimized`
+            // o tarea de inicio) y la bandeja esté (si no, se muestra para no
+            // dejar sin UI).
+            if arranque::mostrar_al_arrancar(oculto, bandeja_ok) {
                 bandeja::mostrar_ventana(app.handle());
             }
             Ok(())

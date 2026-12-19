@@ -1,19 +1,26 @@
 //! Adaptadores reales de Windows. Ningún test llama a la WinAPI: solo se
 //! prueban las funciones puras.
 
+mod activacion;
 mod atajo;
+pub mod copia_inicial;
 mod inicio;
+mod inicio_startup;
 mod instancia;
 mod lanzador;
 mod pantalla;
+mod paquete;
 mod selector_archivos;
 mod vigilante;
 
+pub use activacion::activacion_oculta;
 pub use atajo::AtajoWindows;
 pub use inicio::InicioWindows;
+pub use inicio_startup::InicioStartup;
 pub use instancia::{Instancia, reservar};
 pub use lanzador::LanzadorWindows;
 pub use pantalla::PantallaWindows;
+pub use paquete::{carpeta_datos, hay_paquete};
 pub use selector_archivos::SelectorArchivosWindows;
 pub use vigilante::VigilanteWindows;
 
