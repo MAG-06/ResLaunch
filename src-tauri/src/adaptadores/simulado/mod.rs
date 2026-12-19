@@ -10,6 +10,8 @@ mod repo_juegos_memoria;
 mod repo_portadas_memoria;
 mod repo_sesion_memoria;
 mod selector_archivos_simulado;
+mod steam_simulado;
+mod ventanas_simulado;
 mod vigilante_simulado;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -23,6 +25,11 @@ pub use repo_juegos_memoria::RepoJuegosMemoria;
 pub use repo_portadas_memoria::RepoPortadasMemoria;
 pub use repo_sesion_memoria::RepoSesionMemoria;
 pub use selector_archivos_simulado::SelectorArchivosSimulado;
+pub use steam_simulado::{
+    APPID_BALDURS, APPID_HALF_LIFE, APPID_PORTAL, EXE_DEMO, Modo as ModoSteamSimulado,
+    RUTA_STEAM_SIMULADO, SteamSimulado,
+};
+pub use ventanas_simulado::VentanasSimulado;
 pub use vigilante_simulado::{Vida, VigilanteSimulado};
 
 /// Bloquea el `Mutex` aunque otro hilo haya entrado en pánico con él.

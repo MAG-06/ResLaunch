@@ -46,6 +46,16 @@ impl Vigilante for VigilanteWindows {
     fn diagnostico(&self, nombre: &str) -> String {
         describir(&foto_de_procesos(), nombre)
     }
+
+    fn foto(&self) -> Option<Vec<(u32, String)>> {
+        let recoleccion = tomar_foto();
+        // Nunca una lista vacía por un fallo: ante cualquier problema, `None`.
+        if recoleccion.fallo {
+            None
+        } else {
+            Some(recoleccion.procesos)
+        }
+    }
 }
 
 /// Un paso al recorrer la foto.
@@ -56,15 +66,24 @@ enum Paso {
     Fallo(String),
 }
 
-/// `(pid, nombre del exe)` de cada proceso. Si la foto falla, lista vacía
-/// (o parcial) y aviso en stderr.
-fn foto_de_procesos() -> Vec<(u32, String)> {
+/// Lo que dejó recorrer la foto: los procesos y si hubo algún fallo.
+struct Recoleccion {
+    procesos: Vec<(u32, String)>,
+    fallo: bool,
+}
+
+/// `(pid, nombre del exe)` de cada proceso, con la marca de fallo. Si la foto
+/// falla, lista vacía (o parcial) y aviso en stderr.
+fn tomar_foto() -> Recoleccion {
     // SAFETY: sin punteros; devuelve un handle que se cierra abajo.
     let foto = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
         Ok(foto) => foto,
         Err(error) => {
             registrar!("[vigilante] la foto de procesos falló: CreateToolhelp32Snapshot: {error}");
-            return Vec::new();
+            return Recoleccion {
+                procesos: Vec::new(),
+                fallo: true,
+            };
         }
     };
 
@@ -72,7 +91,7 @@ fn foto_de_procesos() -> Vec<(u32, String)> {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
     };
-    let lista = recolectar(|primera| {
+    let recoleccion = recolectar(|primera| {
         // SAFETY: `foto` es un handle válido y `entrada` tiene `dwSize` puesto.
         let resultado = unsafe {
             if primera {
@@ -99,34 +118,51 @@ fn foto_de_procesos() -> Vec<(u32, String)> {
     if let Err(error) = unsafe { CloseHandle(foto) } {
         registrar!("[vigilante] no se pudo cerrar la foto: {error}");
     }
-    lista
+    recoleccion
+}
+
+/// Camino de un solo nombre (comportamiento de hoy): la lista tal cual, parcial
+/// o vacía ante un fallo.
+fn foto_de_procesos() -> Vec<(u32, String)> {
+    tomar_foto().procesos
 }
 
 // ---------- Funciones puras (se prueban sin WinAPI) ----------
 
 /// Recorre la foto con `siguiente(primera)` hasta `Fin`, un `Fallo` o el tope.
-/// Un fallo se avisa en stderr y se devuelve lo leído hasta ahí.
-fn recolectar(mut siguiente: impl FnMut(bool) -> Paso) -> Vec<(u32, String)> {
-    let mut lista = Vec::new();
+/// Un fallo se avisa en stderr y se devuelve lo leído hasta ahí, con
+/// `fallo = true` (una foto vacía también cuenta como fallo).
+fn recolectar(mut siguiente: impl FnMut(bool) -> Paso) -> Recoleccion {
+    let mut procesos = Vec::new();
     loop {
-        if lista.len() >= MAX_PROCESOS {
+        if procesos.len() >= MAX_PROCESOS {
             registrar!("[vigilante] la foto de procesos falló: más de {MAX_PROCESOS} procesos");
-            return lista;
+            return Recoleccion {
+                procesos,
+                fallo: true,
+            };
         }
-        match siguiente(lista.is_empty()) {
-            Paso::Proceso(pid, nombre) => lista.push((pid, nombre)),
+        match siguiente(procesos.is_empty()) {
+            Paso::Proceso(pid, nombre) => procesos.push((pid, nombre)),
             Paso::Fin => {
-                if lista.is_empty() {
+                let vacia = procesos.is_empty();
+                if vacia {
                     registrar!("[vigilante] la foto de procesos falló: vino vacía");
                 }
-                return lista;
+                return Recoleccion {
+                    procesos,
+                    fallo: vacia,
+                };
             }
             Paso::Fallo(detalle) => {
                 registrar!(
                     "[vigilante] la foto de procesos falló: {detalle} (se leyeron {} procesos)",
-                    lista.len()
+                    procesos.len()
                 );
-                return lista;
+                return Recoleccion {
+                    procesos,
+                    fallo: true,
+                };
             }
         }
     }
@@ -223,15 +259,16 @@ mod tests {
 
     #[test]
     fn recolectar_lee_todo_hasta_no_more_files() {
-        let lista = recolectar(pasos(vec![
+        let r = recolectar(pasos(vec![
             Paso::Proceso(1, "a.exe".into()),
             Paso::Proceso(2, "b.exe".into()),
             Paso::Proceso(3, "zz-recolectar-fin.exe".into()),
             Paso::Fin,
         ]));
-        assert_eq!(lista.len(), 3);
+        assert!(!r.fallo);
+        assert_eq!(r.procesos.len(), 3);
         assert_eq!(
-            elegir(&lista, "ZZ-RECOLECTAR-FIN.EXE"),
+            elegir(&r.procesos, "ZZ-RECOLECTAR-FIN.EXE"),
             Some(3),
             "el último también"
         );
@@ -239,23 +276,32 @@ mod tests {
 
     #[test]
     fn recolectar_avisa_si_falla_al_principio() {
-        let lista = recolectar(pasos(vec![Paso::Fallo(
+        let r = recolectar(pasos(vec![Paso::Fallo(
             "Process32FirstW: zz-falla-1".into(),
         )]));
-        assert!(lista.is_empty());
+        assert!(r.procesos.is_empty());
+        assert!(r.fallo);
         let lineas = pruebas::que_contienen("zz-falla-1");
         assert_eq!(lineas.len(), 1);
         assert!(lineas[0].starts_with("[vigilante] la foto de procesos falló: "));
     }
 
     #[test]
+    fn recolectar_vacia_al_terminar_es_fallo() {
+        let r = recolectar(pasos(vec![Paso::Fin]));
+        assert!(r.procesos.is_empty());
+        assert!(r.fallo, "una foto vacía cuenta como fallo");
+    }
+
+    #[test]
     fn recolectar_avisa_si_falla_a_mitad_y_devuelve_lo_leido() {
-        let lista = recolectar(pasos(vec![
+        let r = recolectar(pasos(vec![
             Paso::Proceso(1, "a.exe".into()),
             Paso::Fallo("Process32NextW: zz-falla-2".into()),
             Paso::Proceso(2, "nunca.exe".into()),
         ]));
-        assert_eq!(lista, vec![(1, "a.exe".to_string())]);
+        assert_eq!(r.procesos, vec![(1, "a.exe".to_string())]);
+        assert!(r.fallo);
         let lineas = pruebas::que_contienen("zz-falla-2");
         assert!(lineas[0].contains("se leyeron 1 procesos"), "{lineas:?}");
     }

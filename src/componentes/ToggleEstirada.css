@@ -1,0 +1,18 @@
+.toggle-estirada {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--e-sm);
+}
+
+/* Botón activo = el preset elegido (como boton-principal). */
+.toggle-op.activa {
+  border-color: var(--acento);
+  color: var(--en-acento);
+  background-color: var(--acento);
+}
+
+.toggle-op.activa:hover:enabled {
+  border-color: var(--acento-suave);
+  color: var(--en-acento);
+  background-color: var(--acento-suave);
+}

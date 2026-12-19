@@ -1,0 +1,13 @@
+.noob-juego {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-sm);
+}
+
+/* "JUEGO" a la izquierda, BUSCAR .EXE a la derecha. */
+.noob-cabecera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e-md);
+}

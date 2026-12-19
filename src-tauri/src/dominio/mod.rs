@@ -11,6 +11,9 @@ mod modo;
 mod monitor;
 mod portada;
 mod sesion;
+mod steam;
+mod ventana;
+mod vigilancia;
 
 pub use atajo::{COMBINACION_ATAJO, EstadoAtajo};
 pub use bandeja::{AccionSalir, ItemBandeja, TipoSesion};
@@ -35,3 +38,11 @@ pub use portada::{
     revisar_imagen, ruta_portada, ruta_relativa_segura, tipo_de_ruta_propia,
 };
 pub use sesion::{LecturaSesion, Sesion, iso8601_utc};
+pub use steam::{
+    BibliotecaSteam, EstadoBiblioteca, JuegoSteam, ManifiestoAcf, appid_valido, candidatos_portada,
+    es_juego, installdir_seguro, leer_manifiesto, rutas_de_bibliotecas,
+};
+pub use ventana::{Ventana, ordenar_sin_repetidas};
+pub use vigilancia::{
+    ConjuntoJuego, appid_de_lanzamiento, exes_sin_ayudantes, genericos_en, procesos_del_juego,
+};

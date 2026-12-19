@@ -47,10 +47,10 @@ use std::time::SystemTime;
 
 use super::ControlSesion;
 use crate::dominio::{
-    ErrorApp, Juego, JuegoEntrada, TipoImagen, id_sirve_para_archivo, iso8601_utc, revisar_imagen,
-    ruta_portada, tipo_de_ruta_propia,
+    ErrorApp, Juego, JuegoEntrada, TipoImagen, appid_valido, id_sirve_para_archivo, iso8601_utc,
+    revisar_imagen, ruta_portada, tipo_de_ruta_propia,
 };
-use crate::puertos::{Lanzador, RepoJuegos, RepoPortadas, RepoSesion};
+use crate::puertos::{Lanzador, RepoJuegos, RepoPortadas, RepoSesion, Steam};
 
 /// Función que da un texto nuevo cada vez (la fecha actual o un `id`).
 type Generador = Box<dyn Fn() -> String + Send + Sync>;
@@ -60,6 +60,7 @@ pub struct GestionarJuegos {
     sesion: Arc<dyn RepoSesion + Send + Sync>,
     lanzador: Arc<dyn Lanzador + Send + Sync>,
     portadas: Arc<dyn RepoPortadas + Send + Sync>,
+    steam: Arc<dyn Steam + Send + Sync>,
     control: Arc<ControlSesion>,
     /// Fecha y hora actual en ISO 8601 (UTC).
     ahora: Generador,
@@ -74,6 +75,7 @@ impl GestionarJuegos {
         sesion: Arc<dyn RepoSesion + Send + Sync>,
         lanzador: Arc<dyn Lanzador + Send + Sync>,
         portadas: Arc<dyn RepoPortadas + Send + Sync>,
+        steam: Arc<dyn Steam + Send + Sync>,
         control: Arc<ControlSesion>,
     ) -> Self {
         Self {
@@ -81,6 +83,7 @@ impl GestionarJuegos {
             sesion,
             lanzador,
             portadas,
+            steam,
             control,
             ahora: Box::new(|| iso8601_utc(SystemTime::now())),
             nuevo_id: Box::new(|| uuid::Uuid::new_v4().to_string()),
@@ -143,6 +146,42 @@ impl GestionarJuegos {
             registrar!("[portadas] la imagen elegida no sirve: {motivo}");
             ErrorApp::imagen_invalida()
         })?;
+        self.escribir_portada(id, tipo, &bytes)
+    }
+
+    /// Pone (o cambia) la portada tomándola de Steam por su `appid`, con las
+    /// mismas reglas que `poner_portada`. Primero valida el `appid`, después
+    /// la imagen y recién después el juego.
+    ///
+    /// Errores: `DATOS_INVALIDOS` (appid), `IMAGEN_INVALIDA`,
+    /// `JUEGO_NO_EXISTE`, `FALLO_GUARDAR`.
+    pub fn poner_portada_steam(&self, id: &str, appid: &str) -> Result<Juego, ErrorApp> {
+        if !appid_valido(appid) {
+            registrar!("[portadas] appid inválido para la portada de Steam");
+            return Err(ErrorApp::campo_invalido(
+                "El identificador de Steam no es válido.",
+            ));
+        }
+        let bytes = self.steam.portada(appid).ok_or_else(|| {
+            registrar!("[portadas] Steam no tiene una portada usable para {appid}");
+            ErrorApp::imagen_invalida()
+        })?;
+        let tipo = revisar_imagen(&bytes).map_err(|motivo| {
+            registrar!("[portadas] la portada de Steam no sirve: {motivo}");
+            ErrorApp::imagen_invalida()
+        })?;
+        self.escribir_portada(id, tipo, &bytes)
+    }
+
+    /// Escribe la imagen ya validada en `portadas/<id>.<ext>` y actualiza el
+    /// juego, con el turno tomado. Es el cuerpo común de `poner_portada` y
+    /// `poner_portada_steam`.
+    fn escribir_portada(
+        &self,
+        id: &str,
+        tipo: TipoImagen,
+        bytes: &[u8],
+    ) -> Result<Juego, ErrorApp> {
         self.control.con_turno(|_| {
             let anterior = self.juego_para_portada(id)?;
             if !id_sirve_para_archivo(&anterior.id) {
@@ -152,7 +191,7 @@ impl GestionarJuegos {
                 );
                 return Err(ErrorApp::juego_invalido(&anterior.nombre));
             }
-            self.portadas.guardar(&anterior.id, tipo, &bytes)?;
+            self.portadas.guardar(&anterior.id, tipo, bytes)?;
 
             let tipo_anterior = tipo_de_ruta_propia(&anterior.id, anterior.portada.as_deref());
             let juego = Juego {
@@ -266,7 +305,8 @@ mod tests {
 
     use super::*;
     use crate::adaptadores::simulado::{
-        LanzadorSimulado, RepoJuegosMemoria, RepoPortadasMemoria, RepoSesionMemoria,
+        APPID_BALDURS, APPID_PORTAL, LanzadorSimulado, RUTA_STEAM_SIMULADO, RepoJuegosMemoria,
+        RepoPortadasMemoria, RepoSesionMemoria, SteamSimulado,
     };
     use crate::dominio::{MAX_PORTADA, Modo, Sesion, imagen_de_prueba};
 
@@ -292,6 +332,7 @@ mod tests {
             sesion.clone(),
             lanzador,
             portadas.clone(),
+            Arc::new(SteamSimulado::con_juegos()),
             control.clone(),
         )
         .con_generadores(
@@ -352,6 +393,7 @@ mod tests {
             Arc::new(LanzadorSimulado::new(&[
                 RepoJuegosMemoria::RUTA_DEMO,
                 RUTA_NUEVO,
+                RUTA_STEAM_SIMULADO,
             ])),
             Arc::new(ControlSesion::new()),
         )
@@ -440,6 +482,7 @@ mod tests {
             sesion,
             lanzador,
             Arc::new(RepoPortadasMemoria::new()),
+            Arc::new(SteamSimulado::con_juegos()),
             control,
         );
 
@@ -991,5 +1034,128 @@ mod tests {
 
         hilo.join().unwrap().unwrap();
         assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.png"]);
+    }
+
+    // ---------- Portadas desde Steam ----------
+
+    #[test]
+    fn pone_portada_desde_steam_como_la_normal() {
+        let p = prueba();
+        let juego = p
+            .gestionar
+            .poner_portada_steam(SIN_EXE, APPID_PORTAL)
+            .unwrap();
+        assert_eq!(juego.portada.as_deref(), Some("portadas/juego-sin-exe.png"));
+        assert_eq!(juego.actualizado, "2026-11-30T10:00:00Z");
+        assert_eq!(p.portadas.guardadas(), ["portadas/juego-sin-exe.png"]);
+        assert_eq!(
+            p.portadas.guardada("portadas/juego-sin-exe.png"),
+            Some(RepoPortadasMemoria::PNG_DEMO.to_vec())
+        );
+    }
+
+    #[test]
+    fn portada_steam_appid_invalido_da_datos_invalidos_sin_tocar_nada() {
+        let p = prueba();
+        // Aun con un id que no existe, el appid se revisa primero.
+        for appid in ["", "40a", " 400"] {
+            let error = p
+                .gestionar
+                .poner_portada_steam("no-esta", appid)
+                .unwrap_err();
+            assert!(error.es(ErrorApp::DATOS_INVALIDOS), "{appid}: {error}");
+        }
+        assert_eq!(p.juegos.escrituras(), 0);
+        assert!(p.portadas.guardadas().is_empty());
+    }
+
+    #[test]
+    fn portada_steam_sin_imagen_da_imagen_invalida_antes_que_el_juego() {
+        let p = prueba();
+        // Baldur's Gate 3 no tiene portada en el simulado; con un id que no
+        // existe igual gana IMAGEN_INVALIDA (la imagen se revisa antes).
+        let error = p
+            .gestionar
+            .poner_portada_steam("no-esta", APPID_BALDURS)
+            .unwrap_err();
+        assert!(error.es(ErrorApp::IMAGEN_INVALIDA), "{error}");
+        assert_eq!(p.juegos.escrituras(), 0);
+        assert!(p.portadas.guardadas().is_empty());
+    }
+
+    #[test]
+    fn portada_steam_juego_inexistente_da_juego_no_existe() {
+        let p = prueba();
+        let error = p
+            .gestionar
+            .poner_portada_steam("no-esta", APPID_PORTAL)
+            .unwrap_err();
+        assert!(error.es(ErrorApp::JUEGO_NO_EXISTE), "{error}");
+        assert!(p.portadas.guardadas().is_empty());
+    }
+
+    /// El appid y la imagen se revisan **antes** de tomar el turno: con el
+    /// turno tomado por otro hilo, estos errores vuelven enseguida.
+    #[test]
+    fn portada_steam_revisa_appid_e_imagen_antes_del_turno() {
+        let p = Arc::new(prueba());
+        p.control.con_turno(|_| {
+            // appid inválido: DATOS_INVALIDOS sin esperar el turno.
+            let por_appid = p.clone();
+            let h1 = thread::spawn(move || por_appid.gestionar.poner_portada_steam(SIN_EXE, "40a"));
+            assert!(
+                h1.join()
+                    .unwrap()
+                    .unwrap_err()
+                    .es(ErrorApp::DATOS_INVALIDOS)
+            );
+            // Sin portada en Steam: IMAGEN_INVALIDA sin esperar el turno.
+            let por_imagen = p.clone();
+            let h2 = thread::spawn(move || {
+                por_imagen
+                    .gestionar
+                    .poner_portada_steam(SIN_EXE, APPID_BALDURS)
+            });
+            assert!(
+                h2.join()
+                    .unwrap()
+                    .unwrap_err()
+                    .es(ErrorApp::IMAGEN_INVALIDA)
+            );
+            assert!(p.portadas.guardadas().is_empty());
+        });
+    }
+
+    // ---------- Guardar un juego agregado desde la lista de Steam ----------
+
+    #[test]
+    fn guardar_un_juego_de_steam_de_la_lista_no_da_exe_no_existe() {
+        let p = prueba();
+        // Como lo mandaría React al elegir "Portal" de la lista: la ruta del
+        // steam.exe que informa la biblioteca simulada y `-applaunch <appid>`.
+        let portal: JuegoEntrada = serde_json::from_value(json!({
+            "nombre": "Portal",
+            "ruta_exe": RUTA_STEAM_SIMULADO,
+            "argumentos": format!("-applaunch {APPID_PORTAL}"),
+            "proceso_vigilar": "",
+            "perfil": { "monitor_id": "principal", "ancho": 1280, "alto": 720, "hz": 60 }
+        }))
+        .unwrap();
+
+        let juego = p.gestionar.guardar(&portal).unwrap();
+        assert_eq!(juego.ruta_exe, RUTA_STEAM_SIMULADO);
+        assert_eq!(juego.argumentos, "-applaunch 400");
+
+        // Un juego cuyo exe no existe sigue dando EXE_NO_EXISTE.
+        let sin_exe = JuegoEntrada {
+            ruta_exe: RepoJuegosMemoria::RUTA_SIN_EXE.into(),
+            ..entrada()
+        };
+        assert!(
+            p.gestionar
+                .guardar(&sin_exe)
+                .unwrap_err()
+                .es(ErrorApp::EXE_NO_EXISTE)
+        );
     }
 }
