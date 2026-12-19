@@ -118,7 +118,9 @@ mod tests {
     use super::*;
     use crate::adaptadores::json::RepoJuegosJson;
     use crate::adaptadores::simulado::PantallaSimulada;
-    use crate::adaptadores::simulado::{LanzadorSimulado, RepoJuegosMemoria, RepoSesionMemoria};
+    use crate::adaptadores::simulado::{
+        LanzadorSimulado, RepoJuegosMemoria, RepoSesionMemoria, SteamSimulado,
+    };
     use crate::casos_uso::{Consultas, ControlSesion, GestionarJuegos};
     use crate::dominio::imagen_de_prueba;
     use crate::puertos::RepoJuegos;
@@ -285,6 +287,7 @@ mod tests {
             sesion.clone(),
             Arc::new(LanzadorSimulado::new(&[])),
             portadas.clone(),
+            Arc::new(SteamSimulado::con_juegos()),
             Arc::new(ControlSesion::new()),
         );
         let consultas = Consultas::new(

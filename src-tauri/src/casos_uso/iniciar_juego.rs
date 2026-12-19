@@ -24,15 +24,17 @@
 //! vigente: así ni una vigilancia vieja termina una sesión nueva, ni
 //! `detener` y el vigilante restauran a la vez.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::{AplicarModo, ControlSesion, Ficha, Origen, Restaurar, TerminarSesion};
 use crate::dominio::{
-    ErrorApp, Evento, JuegoCerrado, JuegoDetectado, Motivo, Sesion, SesionIniciada,
+    ConjuntoJuego, ErrorApp, Evento, Juego, JuegoCerrado, JuegoDetectado, Motivo, Sesion,
+    SesionIniciada, appid_de_lanzamiento, genericos_en, procesos_del_juego,
 };
-use crate::puertos::{Lanzador, Notificador, Pantalla, RepoJuegos, RepoSesion, Vigilante};
+use crate::puertos::{Lanzador, Notificador, Pantalla, RepoJuegos, RepoSesion, Steam, Vigilante};
 
 /// Cada cuántos intentos se avisa en stderr mientras se espera el proceso.
 const AVISAR_CADA: u32 = 5;
@@ -78,6 +80,7 @@ pub struct PuertosJuego {
     pub lanzador: Arc<dyn Lanzador + Send + Sync>,
     pub vigilante: Arc<dyn Vigilante + Send + Sync>,
     pub notificador: Arc<dyn Notificador + Send + Sync>,
+    pub steam: Arc<dyn Steam + Send + Sync>,
 }
 
 pub struct IniciarJuego {
@@ -87,6 +90,7 @@ pub struct IniciarJuego {
     lanzador: Arc<dyn Lanzador + Send + Sync>,
     vigilante: Arc<dyn Vigilante + Send + Sync>,
     notificador: Arc<dyn Notificador + Send + Sync>,
+    steam: Arc<dyn Steam + Send + Sync>,
     aplicar: AplicarModo,
     terminar: Arc<TerminarSesion>,
     restaurar: Restaurar,
@@ -107,6 +111,7 @@ impl IniciarJuego {
             lanzador,
             vigilante,
             notificador,
+            steam,
         } = puertos;
         Self {
             aplicar: AplicarModo::new(pantalla.clone(), repo.clone()),
@@ -123,6 +128,7 @@ impl IniciarJuego {
             lanzador,
             vigilante,
             notificador,
+            steam,
             control,
             tiempos,
         }
@@ -161,11 +167,20 @@ impl IniciarJuego {
                     ErrorApp::monitor_no_existe()
                 })?;
 
+            // Qué vigilar (por nombre o por carpeta). Va después de los errores
+            // de siempre y antes de guardar nada: un `FALLO_STEAM` aquí no deja
+            // sesión ni toca la pantalla.
+            let plan = self.plan_de(&juego)?;
+
             // 3. Guardar y aplicar (si aplicar falla, AplicarModo borra).
             let modo = juego.perfil.modo();
             let sesion = self
                 .aplicar
                 .ejecutar_para(&monitor_id, modo, Some(juego.id.clone()))?;
+
+            // Foto previa (justo antes de lanzar) para no contar como el juego
+            // los procesos de nombre genérico que ya estaban abiertos.
+            let objetivo = self.objetivo_con_foto_previa(plan);
 
             // 4. Lanzar.
             if let Err(error) = self.lanzador.lanzar(&juego.ruta_exe, &juego.argumentos) {
@@ -186,7 +201,7 @@ impl IniciarJuego {
                 }));
             let vigilancia = Vigilancia {
                 juego_id: juego.id.clone(),
-                proceso: juego.proceso_a_vigilar(),
+                objetivo,
                 ficha,
                 repo: self.repo.clone(),
                 vigilante: self.vigilante.clone(),
@@ -204,12 +219,88 @@ impl IniciarJuego {
     pub fn detener(&self) -> Result<Sesion, ErrorApp> {
         self.restaurar.ejecutar(Origen::Detener)
     }
+
+    /// Decide qué vigilar: por el nombre del exe (lo de siempre) o, si el
+    /// juego se lanza con Steam, por el conjunto de `.exe` de su carpeta.
+    /// Puede devolver `FALLO_STEAM` (antes de guardar nada).
+    fn plan_de(&self, juego: &Juego) -> Result<Plan, ErrorApp> {
+        match appid_de_lanzamiento(&juego.ruta_exe, &juego.proceso_vigilar, &juego.argumentos) {
+            Some(appid) => {
+                let carpeta = carpeta_de_exe(&juego.ruta_exe);
+                let exes = self.steam.exes_de_juego(&carpeta, &appid)?;
+                registrar!(
+                    "[iniciar_juego] «{}» se vigila por carpeta: {} exe(s)",
+                    juego.id,
+                    exes.len()
+                );
+                Ok(Plan::Conjunto(exes))
+            }
+            None => Ok(Plan::Nombre(juego.proceso_a_vigilar())),
+        }
+    }
+
+    /// Convierte el plan en el objetivo de la vigilancia. En el modo carpeta
+    /// toma la foto previa; si falla, los nombres genéricos se ignoran (no se
+    /// bloquea el juego por eso).
+    fn objetivo_con_foto_previa(&self, plan: Plan) -> Objetivo {
+        match plan {
+            Plan::Nombre(proceso) => Objetivo::Nombre(proceso),
+            Plan::Conjunto(exes) => {
+                let genericos_previos = self.vigilante.foto().map(|f| genericos_en(&f, &exes));
+                if genericos_previos.is_none() {
+                    registrar!(
+                        "[iniciar_juego] la foto previa al lanzar falló; los procesos de nombre \
+                         genérico no se usarán para detectar (solo los nombres propios)"
+                    );
+                }
+                Objetivo::Conjunto(ConjuntoJuego {
+                    exes,
+                    genericos_previos,
+                })
+            }
+        }
+    }
+}
+
+/// Qué vigilar, ya decidido en el turno pero antes de guardar.
+enum Plan {
+    /// Por el nombre del exe (lo de siempre).
+    Nombre(String),
+    /// Por el conjunto de `.exe` de la carpeta del juego.
+    Conjunto(Vec<String>),
+}
+
+/// Carpeta que contiene a `ruta_exe` (cadena vacía si no tiene).
+fn carpeta_de_exe(ruta_exe: &str) -> String {
+    Path::new(ruta_exe)
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// De entre los procesos vivos del conjunto, el pid a seguir: si el `actual`
+/// sigue ahí, ese; si no, el primero que quede. `None` si no queda ninguno.
+fn elegir_pid(vivos: &[(u32, String)], actual: u32) -> Option<u32> {
+    if vivos.iter().any(|(pid, _)| *pid == actual) {
+        Some(actual)
+    } else {
+        vivos.first().map(|(pid, _)| *pid)
+    }
+}
+
+/// Qué proceso(s) vigilar.
+#[derive(Clone)]
+enum Objetivo {
+    /// Por el nombre del exe (lo de siempre).
+    Nombre(String),
+    /// Por el conjunto de `.exe` de la carpeta del juego.
+    Conjunto(ConjuntoJuego),
 }
 
 /// Lo que se lleva el hilo.
 struct Vigilancia {
     juego_id: String,
-    proceso: String,
+    objetivo: Objetivo,
     ficha: Ficha,
     repo: Arc<dyn RepoSesion + Send + Sync>,
     vigilante: Arc<dyn Vigilante + Send + Sync>,
@@ -221,14 +312,21 @@ struct Vigilancia {
 
 impl Vigilancia {
     fn correr(self) {
+        match self.objetivo.clone() {
+            Objetivo::Nombre(proceso) => self.correr_nombre(proceso),
+            Objetivo::Conjunto(conjunto) => self.correr_conjunto(conjunto),
+        }
+    }
+
+    /// Vigilancia por nombre (comportamiento de siempre).
+    fn correr_nombre(self, proceso: String) {
         // 6. Esperar a que aparezca.
-        let Some(mut pid) = self.esperar_que_aparezca() else {
+        let Some(mut pid) = self.esperar_que_aparezca(&proceso) else {
             if !self.ficha_cortada() {
                 registrar!(
-                    "[vigilancia] «{}» no apareció en {:?}; {}",
-                    self.proceso,
+                    "[vigilancia] «{proceso}» no apareció en {:?}; {}",
                     self.tiempos.espera_maxima,
-                    self.vigilante.diagnostico(&self.proceso)
+                    self.vigilante.diagnostico(&proceso)
                 );
                 self.finalizar(Motivo::Error, None);
             }
@@ -251,15 +349,12 @@ impl Vigilancia {
             if self.ficha.esperar(self.tiempos.intervalo) {
                 return;
             }
-            if self.vigilante.sigue_vivo(pid, &self.proceso) {
+            if self.vigilante.sigue_vivo(pid, &proceso) {
                 continue;
             }
-            registrar!(
-                "[vigilancia] el pid {pid} de «{}» murió; se busca por nombre",
-                self.proceso
-            );
-            if let Some(otro) = self.vigilante.buscar(&self.proceso) {
-                registrar!("[vigilancia] «{}» se relanzó: {pid} → {otro}", self.proceso);
+            registrar!("[vigilancia] el pid {pid} de «{proceso}» murió; se busca por nombre");
+            if let Some(otro) = self.vigilante.buscar(&proceso) {
+                registrar!("[vigilancia] «{proceso}» se relanzó: {pid} → {otro}");
                 pid = otro;
                 self.si_vigente(|| self.anotar_pid(pid));
                 continue;
@@ -267,22 +362,16 @@ impl Vigilancia {
             if self.ficha.esperar(self.tiempos.gracia) {
                 return;
             }
-            registrar!(
-                "[vigilancia] el pid {pid} murió; segundo intento por nombre («{}»)",
-                self.proceso
-            );
-            if let Some(otro) = self.vigilante.buscar(&self.proceso) {
-                registrar!(
-                    "[vigilancia] «{}» se relanzó tarde: {pid} → {otro}",
-                    self.proceso
-                );
+            registrar!("[vigilancia] el pid {pid} murió; segundo intento por nombre («{proceso}»)");
+            if let Some(otro) = self.vigilante.buscar(&proceso) {
+                registrar!("[vigilancia] «{proceso}» se relanzó tarde: {pid} → {otro}");
                 pid = otro;
                 self.si_vigente(|| self.anotar_pid(pid));
                 continue;
             }
             break;
         }
-        registrar!("[vigilancia] «{}» se cerró", self.proceso);
+        registrar!("[vigilancia] «{proceso}» se cerró");
         self.finalizar(
             Motivo::JuegoCerrado,
             Some(Evento::JuegoCerrado(JuegoCerrado {
@@ -291,10 +380,100 @@ impl Vigilancia {
         );
     }
 
+    /// Vigilancia por carpeta: el juego sigue abierto mientras quede algún
+    /// proceso del conjunto. Una foto que falla se toma como "sigue abierto".
+    fn correr_conjunto(self, conjunto: ConjuntoJuego) {
+        // 6. Esperar a que aparezca alguno del conjunto.
+        let Some(mut pid) = self.esperar_conjunto(&conjunto) else {
+            if !self.ficha_cortada() {
+                registrar!(
+                    "[vigilancia] ningún proceso del juego apareció en {:?}",
+                    self.tiempos.espera_maxima
+                );
+                self.finalizar(Motivo::Error, None);
+            }
+            return;
+        };
+        let vigente = self.si_vigente(|| {
+            self.anotar_pid(pid);
+            self.notificador
+                .emitir(Evento::JuegoDetectado(JuegoDetectado {
+                    juego_id: self.juego_id.clone(),
+                    pid,
+                }));
+        });
+        if !vigente {
+            return;
+        }
+
+        // 7. Seguir mientras quede alguno (con una segunda oportunidad tras la
+        // gracia, como los relanzamientos del modo por nombre).
+        loop {
+            if self.ficha.esperar(self.tiempos.intervalo) {
+                return;
+            }
+            match self.vivos_del_conjunto(&conjunto) {
+                // La foto falló: se asume que el juego sigue, no se restaura.
+                None => continue,
+                Some(vivos) => {
+                    if let Some(actualizado) = self.seguir_pid(&vivos, pid) {
+                        pid = actualizado;
+                        continue;
+                    }
+                }
+            }
+            // Ninguno vivo: segunda oportunidad tras la gracia.
+            registrar!("[vigilancia] no queda ningún proceso del juego; segundo intento");
+            if self.ficha.esperar(self.tiempos.gracia) {
+                return;
+            }
+            match self.vivos_del_conjunto(&conjunto) {
+                None => continue,
+                Some(vivos) => {
+                    if let Some(actualizado) = self.seguir_pid(&vivos, pid) {
+                        pid = actualizado;
+                        continue;
+                    }
+                }
+            }
+            break;
+        }
+        registrar!("[vigilancia] el juego se cerró (ninguno del conjunto sigue)");
+        self.finalizar(
+            Motivo::JuegoCerrado,
+            Some(Evento::JuegoCerrado(JuegoCerrado {
+                juego_id: self.juego_id.clone(),
+            })),
+        );
+    }
+
+    /// Procesos del conjunto vivos ahora, o `None` si la foto falló (que se
+    /// toma como "sigue abierto").
+    fn vivos_del_conjunto(&self, conjunto: &ConjuntoJuego) -> Option<Vec<(u32, String)>> {
+        match self.vigilante.foto() {
+            Some(foto) => Some(procesos_del_juego(&foto, conjunto)),
+            None => {
+                registrar!("[vigilancia] la foto de procesos falló; se asume que el juego sigue");
+                None
+            }
+        }
+    }
+
+    /// Si queda algún proceso del conjunto, el pid a seguir (anotando el nuevo
+    /// si cambió, sin evento). `None` si no queda ninguno.
+    fn seguir_pid(&self, vivos: &[(u32, String)], pid: u32) -> Option<u32> {
+        let nuevo = elegir_pid(vivos, pid)?;
+        if nuevo != pid {
+            registrar!("[vigilancia] el pid del juego cambió: {pid} → {nuevo}");
+            self.si_vigente(|| self.anotar_pid(nuevo));
+        }
+        Some(nuevo)
+    }
+
     /// `Some(pid)` si aparece; `None` si se acabó el tiempo o la cortaron.
     /// Cada [`AVISAR_CADA`] intentos deja una línea en stderr (con el
     /// tiempo real que pasó), para diagnosticar `PROCESO_NO_DETECTADO`.
-    fn esperar_que_aparezca(&self) -> Option<u32> {
+    fn esperar_que_aparezca(&self, proceso: &str) -> Option<u32> {
         let esperas = self.tiempos.esperas();
         let total = esperas + 1;
         let inicio = Instant::now();
@@ -302,18 +481,46 @@ impl Vigilancia {
             let intento = numero + 1;
             if numero % AVISAR_CADA == 0 {
                 registrar!(
-                    "[vigilancia] buscando «{}» (intento {intento}/{total}, {:.1} s)",
-                    self.proceso,
+                    "[vigilancia] buscando «{proceso}» (intento {intento}/{total}, {:.1} s)",
                     inicio.elapsed().as_secs_f32()
                 );
             }
-            if let Some(pid) = self.vigilante.buscar(&self.proceso) {
+            if let Some(pid) = self.vigilante.buscar(proceso) {
                 registrar!(
-                    "[vigilancia] «{}» encontrado: pid {pid} (intento {intento}/{total}, {:.1} s)",
-                    self.proceso,
+                    "[vigilancia] «{proceso}» encontrado: pid {pid} (intento {intento}/{total}, {:.1} s)",
                     inicio.elapsed().as_secs_f32()
                 );
                 return Some(pid);
+            }
+            if numero == esperas || self.ficha.esperar(self.tiempos.intervalo) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Como [`Self::esperar_que_aparezca`] pero por carpeta: el primer pid del
+    /// conjunto que aparezca.
+    fn esperar_conjunto(&self, conjunto: &ConjuntoJuego) -> Option<u32> {
+        let esperas = self.tiempos.esperas();
+        let total = esperas + 1;
+        let inicio = Instant::now();
+        for numero in 0..=esperas {
+            let intento = numero + 1;
+            if numero % AVISAR_CADA == 0 {
+                registrar!(
+                    "[vigilancia] buscando el juego (intento {intento}/{total}, {:.1} s)",
+                    inicio.elapsed().as_secs_f32()
+                );
+            }
+            if let Some(foto) = self.vigilante.foto()
+                && let Some((pid, nombre)) = procesos_del_juego(&foto, conjunto).first()
+            {
+                registrar!(
+                    "[vigilancia] juego encontrado: «{nombre}» pid {pid} (intento {intento}/{total}, {:.1} s)",
+                    inicio.elapsed().as_secs_f32()
+                );
+                return Some(*pid);
             }
             if numero == esperas || self.ficha.esperar(self.tiempos.intervalo) {
                 return None;
@@ -396,8 +603,8 @@ impl Vigilancia {
 mod tests {
     use super::*;
     use crate::adaptadores::simulado::{
-        LanzadorSimulado, Llamadas, NotificadorMemoria, PantallaSimulada, RepoJuegosMemoria,
-        RepoSesionMemoria, Vida, VigilanteSimulado,
+        LanzadorSimulado, Llamadas, NotificadorMemoria, PantallaSimulada, RUTA_STEAM_SIMULADO,
+        RepoJuegosMemoria, RepoSesionMemoria, SteamSimulado, Vida, VigilanteSimulado,
     };
     use crate::dominio::{Juego, Modo, ModoRestaurado};
     use crate::registro::pruebas;
@@ -422,6 +629,15 @@ mod tests {
         caso: IniciarJuego,
     }
 
+    /// Un juego que se lanza con Steam (steam.exe + `-applaunch`), para la
+    /// vigilancia por carpeta.
+    fn juego_steam() -> Juego {
+        let mut juego = RepoJuegosMemoria::juego(DEMO, "Juego Steam", r"E:\Steam\steam.exe");
+        juego.argumentos = "-applaunch 400".into();
+        juego.proceso_vigilar = String::new();
+        juego
+    }
+
     /// Intervalo de 1 ms: 60 esperas = 60 ms para "no apareció".
     fn rapido() -> TiemposVigilancia {
         TiemposVigilancia {
@@ -440,9 +656,34 @@ mod tests {
     }
 
     fn entorno_con(juegos: Vec<Juego>, tiempos: TiemposVigilancia) -> Entorno {
+        armar(
+            juegos,
+            Arc::new(SteamSimulado::con_juegos()),
+            &[RepoJuegosMemoria::RUTA_DEMO],
+            tiempos,
+        )
+    }
+
+    /// Entorno para la vigilancia por carpeta: el juego Steam, el lanzador que
+    /// acepta su steam.exe y el `SteamSimulado` dado.
+    fn entorno_steam(steam: Arc<SteamSimulado>, tiempos: TiemposVigilancia) -> Entorno {
+        armar(
+            vec![juego_steam()],
+            steam,
+            &[r"E:\Steam\steam.exe"],
+            tiempos,
+        )
+    }
+
+    fn armar(
+        juegos: Vec<Juego>,
+        steam: Arc<SteamSimulado>,
+        exes_lanzables: &[&str],
+        tiempos: TiemposVigilancia,
+    ) -> Entorno {
         let pantalla = Arc::new(PantallaSimulada::new());
         let repo = Arc::new(RepoSesionMemoria::default());
-        let lanzador = Arc::new(LanzadorSimulado::new(&[RepoJuegosMemoria::RUTA_DEMO]));
+        let lanzador = Arc::new(LanzadorSimulado::new(exes_lanzables));
         let vigilante = Arc::new(VigilanteSimulado::new());
         let notificador = Arc::new(NotificadorMemoria::default());
         let caso = IniciarJuego::new(
@@ -453,6 +694,7 @@ mod tests {
                 lanzador: lanzador.clone(),
                 vigilante: vigilante.clone(),
                 notificador: notificador.clone(),
+                steam,
             },
             Arc::new(ControlSesion::new()),
             tiempos,
@@ -755,6 +997,7 @@ mod tests {
                 lanzador: Arc::new(LanzadorSimulado::new(&[])),
                 vigilante: Arc::new(VigilanteSimulado::new()),
                 notificador: Arc::new(NotificadorMemoria::default()),
+                steam: Arc::new(SteamSimulado::con_juegos()),
             },
             Arc::new(ControlSesion::new()),
             rapido(),
@@ -1159,6 +1402,269 @@ mod tests {
 
         assert_eq!(e.vigilante.pids_consultados(), vec![100]);
         assert_eq!(e.notificador.nombres().last(), Some(&"modo-restaurado"));
+        assert_eq!(e.repo.leer().unwrap(), None);
+    }
+
+    // ---------- Vigilancia por carpeta (juego de Steam) ----------
+
+    fn steam_con(exes: Vec<&str>) -> Arc<SteamSimulado> {
+        Arc::new(SteamSimulado::con_juegos().con_exes(exes))
+    }
+
+    #[test]
+    fn carpeta_un_proceso_feliz() {
+        let e = entorno_steam(steam_con(vec!["Brawlhalla.exe"]), rapido());
+        // Aparece en la 1.ª mirada del conjunto (intento 2) y muere en el 5.
+        e.vigilante
+            .programar("Brawlhalla.exe", vec![Vida::new(100, 2, Some(5))]);
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                detectado(100),
+                cerrado(),
+                restaurado(Motivo::JuegoCerrado)
+            ]
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+    }
+
+    #[test]
+    fn carpeta_el_juego_aparece_mas_tarde_dentro_de_la_espera() {
+        let e = entorno_steam(steam_con(vec!["Juego.exe"]), rapido());
+        e.vigilante
+            .programar("Juego.exe", vec![Vida::new(7, 4, Some(7))]);
+
+        jugar_y_esperar(&e);
+
+        assert!(e.notificador.eventos().contains(&detectado(7)));
+        assert_eq!(e.notificador.nombres().last(), Some(&"modo-restaurado"));
+    }
+
+    #[test]
+    fn carpeta_un_proceso_muere_pero_otro_sigue_actualiza_pid_sin_evento() {
+        let e = entorno_steam(steam_con(vec!["Aux.exe", "Main.exe"]), lento());
+        // Aux (detectado primero) muere en el 6; Main sigue vivo siempre.
+        e.vigilante
+            .programar("Aux.exe", vec![Vida::new(50, 2, Some(6))]);
+        e.vigilante
+            .programar("Main.exe", vec![Vida::new(100, 2, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+
+        assert!(esperar_pid(&e, 100), "el pid pasó de Aux a Main");
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "juego-detectado"],
+            "al cambiar de proceso no hay evento nuevo"
+        );
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn carpeta_lanzador_cierra_y_el_juego_aparece_dentro_de_la_gracia() {
+        // El lanzador (Boot) se detecta primero y muere en el 4; nada vivo en
+        // el 4, y en la segunda oportunidad (tras la gracia, intento 5) aparece
+        // el juego. No restaura, pasa el pid de Boot a Game y no emite nada
+        // nuevo. (El concurrente —dos vivos a la vez— lo cubre otro test; acá
+        // hay un hueco sin ningún proceso del conjunto, como un relanzamiento.)
+        let e = entorno_steam(steam_con(vec!["Boot.exe", "Game.exe"]), lento());
+        e.vigilante
+            .programar("Boot.exe", vec![Vida::new(50, 2, Some(4))]);
+        e.vigilante
+            .programar("Game.exe", vec![Vida::new(100, 5, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+
+        assert!(esperar_pid(&e, 100), "el pid pasó del lanzador al juego");
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "juego-detectado"],
+            "no restaura ni emite un evento nuevo al relanzarse dentro de la gracia"
+        );
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn carpeta_lanzador_cierra_y_el_juego_aparece_despues_de_la_gracia_restaura() {
+        // Igual que el anterior, pero el juego recién aparece en el 6: la
+        // segunda oportunidad ya miró (en el 5) y no había nada, así que se da
+        // por cerrado y restaura, igual que hoy.
+        let e = entorno_steam(steam_con(vec!["Boot.exe", "Game.exe"]), rapido());
+        e.vigilante
+            .programar("Boot.exe", vec![Vida::new(50, 2, Some(4))]);
+        e.vigilante
+            .programar("Game.exe", vec![Vida::new(100, 6, None)]);
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                detectado(50),
+                cerrado(),
+                restaurado(Motivo::JuegoCerrado)
+            ]
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+    }
+
+    #[test]
+    fn carpeta_nombre_propio_ya_abierto_se_detecta() {
+        let e = entorno_steam(steam_con(vec!["Propio.exe"]), rapido());
+        // Ya estaba abierto antes de lanzar (desde 1): un nombre propio cuenta igual.
+        e.vigilante
+            .programar("Propio.exe", vec![Vida::new(9, 1, Some(5))]);
+
+        jugar_y_esperar(&e);
+
+        assert!(e.notificador.eventos().contains(&detectado(9)));
+    }
+
+    #[test]
+    fn carpeta_generico_ya_abierto_no_cuenta_pero_uno_nuevo_si() {
+        let e = entorno_steam(steam_con(vec!["launcher.exe"]), rapido());
+        // launcher 11 ya estaba antes (desde 1) y sigue; 22 aparece nuevo en el 3.
+        e.vigilante.programar(
+            "launcher.exe",
+            vec![Vida::new(11, 1, None), Vida::new(22, 3, Some(6))],
+        );
+
+        jugar_y_esperar(&e);
+
+        let eventos = e.notificador.eventos();
+        assert!(eventos.contains(&detectado(22)), "{eventos:?}");
+        assert!(!eventos.contains(&detectado(11)), "el viejo no cuenta");
+        // Aunque el launcher viejo siga abierto, el juego se da por cerrado.
+        assert_eq!(eventos.last(), Some(&restaurado(Motivo::JuegoCerrado)));
+    }
+
+    #[test]
+    fn carpeta_un_ayudante_abierto_no_impide_cerrar() {
+        // El conjunto solo trae el exe del juego (los ayudantes se filtran en
+        // el adaptador): un anti-cheat vivo no está en el conjunto y se ignora.
+        let e = entorno_steam(steam_con(vec!["Juego.exe"]), rapido());
+        e.vigilante
+            .programar("Juego.exe", vec![Vida::new(5, 2, Some(5))]);
+        e.vigilante
+            .programar("EasyAntiCheat.exe", vec![Vida::new(99, 1, None)]);
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos().last(),
+            Some(&restaurado(Motivo::JuegoCerrado))
+        );
+    }
+
+    #[test]
+    fn carpeta_si_la_foto_falla_en_plena_partida_no_restaura() {
+        let e = entorno_steam(steam_con(vec!["Juego.exe"]), lento());
+        e.vigilante
+            .programar("Juego.exe", vec![Vida::new(5, 2, None)]);
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+        assert!(e.notificador.esperar(TOPE, |ev| ev.len() == 2), "detectado");
+
+        // Con la foto fallando, la vigilancia asume "sigue abierto": no cierra.
+        e.vigilante.forzar_fallo_foto(true);
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "juego-detectado"],
+            "no restaura mientras la foto falla"
+        );
+        assert!(e.repo.leer().unwrap().unwrap().activa, "la sesión sigue");
+
+        e.caso.detener().unwrap();
+        hilo.join().unwrap();
+    }
+
+    #[test]
+    fn carpeta_sin_exe_util_da_fallo_steam_sin_tocar_nada() {
+        // Juego desinstalado / carpeta sin ningún .exe útil.
+        let e = entorno_steam(
+            Arc::new(SteamSimulado::con_juegos().sin_carpeta()),
+            rapido(),
+        );
+
+        let error = e.caso.ejecutar(DEMO).unwrap_err();
+
+        assert!(error.es(ErrorApp::FALLO_STEAM), "{error}");
+        sin_efectos(&e);
+    }
+
+    #[test]
+    fn carpeta_detener_mientras_espera_el_juego() {
+        let e = entorno_steam(steam_con(vec!["Juego.exe"]), lento());
+        // No se programa ningún proceso: nunca aparece, el hilo espera.
+        let (_, hilo) = e.caso.ejecutar(DEMO).unwrap();
+
+        assert_eq!(e.caso.detener().unwrap(), Sesion::inactiva());
+        hilo.join().unwrap();
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![iniciada(), restaurado(Motivo::Detener)]
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+    }
+
+    #[test]
+    fn carpeta_con_la_foto_fallando_desde_el_inicio_no_detecta_y_avisa() {
+        // Si la foto falla ya en la previa y sigue fallando, no se detecta nada
+        // (PROCESO_NO_DETECTADO) y queda el aviso de la foto previa fallida.
+        let e = entorno_steam(steam_con(vec!["Juego.exe"]), rapido());
+        e.vigilante.forzar_fallo_foto(true);
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                Evento::Error(ErrorApp::proceso_no_detectado()),
+                restaurado(Motivo::Error)
+            ]
+        );
+        assert!(!pruebas::que_contienen("la foto previa al lanzar falló").is_empty());
+    }
+
+    #[test]
+    fn carpeta_juego_de_steam_de_la_lista_corre_todo_el_flujo() {
+        // Un juego agregado desde la lista de Steam: su ruta_exe es el steam.exe
+        // que informa la biblioteca simulada y se lanza con `-applaunch`. Se
+        // vigila por carpeta y corre el flujo completo (esperando → detectado →
+        // cerrado → restaurado), igual que el "Juego de Steam (demo)".
+        let mut juego = RepoJuegosMemoria::juego(DEMO, "Portal", RUTA_STEAM_SIMULADO);
+        juego.argumentos = "-applaunch 400".into();
+        juego.proceso_vigilar = String::new();
+        let e = armar(
+            vec![juego],
+            steam_con(vec!["Portal.exe"]),
+            &[RUTA_STEAM_SIMULADO],
+            rapido(),
+        );
+        // Aparece en la 1.ª mirada del conjunto (intento 2) y muere en el 5.
+        e.vigilante
+            .programar("Portal.exe", vec![Vida::new(100, 2, Some(5))]);
+
+        jugar_y_esperar(&e);
+
+        assert_eq!(
+            e.notificador.eventos(),
+            vec![
+                iniciada(),
+                detectado(100),
+                cerrado(),
+                restaurado(Motivo::JuegoCerrado)
+            ]
+        );
         assert_eq!(e.repo.leer().unwrap(), None);
     }
 }

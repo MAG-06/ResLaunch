@@ -4,7 +4,8 @@
 use std::sync::mpsc::SyncSender;
 
 use crate::dominio::{
-    ErrorApp, EstadoInicio, Evento, Juego, LecturaSesion, Modo, Monitor, Sesion, TipoImagen,
+    BibliotecaSteam, ErrorApp, EstadoInicio, Evento, Juego, LecturaSesion, Modo, Monitor, Sesion,
+    TipoImagen, Ventana,
 };
 
 /// Acceso a las pantallas del sistema.
@@ -177,6 +178,39 @@ pub trait Inicio {
     fn poner(&self, activo: bool) -> Result<(), ErrorApp>;
 }
 
+/// Lee la instalación de Steam. **Solo lee**: nunca escribe en la carpeta de
+/// Steam ni toca el registro más allá de leer dónde está Steam.
+pub trait Steam {
+    /// Todas las bibliotecas, solo juegos instalados, sin repetidos y por
+    /// nombre. Sin Steam (o con `SteamPath` pero sin `steam.exe`): estado
+    /// `sin_steam`, `ruta_steam` `null` y lista vacía, sin error. Con Steam y
+    /// sin juegos: estado `ok` y lista vacía. Si no se puede listar la
+    /// biblioteca principal: `FALLO_STEAM`.
+    fn biblioteca(&self) -> Result<BibliotecaSteam, ErrorApp>;
+
+    /// Bytes de la mejor portada de `appid` (como mucho
+    /// [`crate::dominio::MAX_PORTADA`] + 1), ya elegida entre las variantes y
+    /// comprobada como imagen válida. `None` si no hay ninguna que sirva. No
+    /// escribe nada en la carpeta de Steam.
+    fn portada(&self, appid: &str) -> Option<Vec<u8>>;
+
+    /// Nombres de `.exe` de la carpeta del juego `appid`, para vigilarlo sin
+    /// que el usuario escriba el proceso. `carpeta_steam` es la carpeta del
+    /// `steam.exe` que se va a lanzar (la busca ahí primero; el registro es el
+    /// respaldo). Ya vienen sin ayudantes (instaladores, reportes de error,
+    /// anti-cheat). Error: `FALLO_STEAM` si no se encuentra la carpeta o no
+    /// queda ningún `.exe` útil (p. ej. el juego ya no está instalado).
+    fn exes_de_juego(&self, carpeta_steam: &str, appid: &str) -> Result<Vec<String>, ErrorApp>;
+}
+
+/// Lista las ventanas abiertas, para el botón "Detectar".
+pub trait Ventanas {
+    /// Ventanas visibles con título, sin ResLaunch, ordenadas por título y sin
+    /// repetidas. No falla: si algo rompe, lista vacía (o parcial) y el detalle
+    /// al registro técnico. Nunca escribe los títulos en el registro.
+    fn listar(&self) -> Vec<Ventana>;
+}
+
 /// Mira los procesos del sistema. Solo mira: no abre, no lee ni cierra nada.
 /// Los nombres se comparan sin importar mayúsculas
 /// ([`crate::dominio::mismo_proceso`]).
@@ -193,4 +227,10 @@ pub trait Vigilante {
     fn diagnostico(&self, _nombre: &str) -> String {
         String::new()
     }
+
+    /// Foto de procesos `(pid, nombre.exe)`, para la vigilancia por carpeta.
+    /// `None` si la foto falló (**nunca** una lista vacía por un fallo: durante
+    /// el juego eso se toma como "sigue abierto"). Sin implementación por
+    /// defecto a propósito, para que ningún adaptador esconda el error.
+    fn foto(&self) -> Option<Vec<(u32, String)>>;
 }

@@ -1,0 +1,67 @@
+.detectar-modal {
+  max-width: 560px;
+}
+
+.detectar-cabecera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--e-md);
+  padding-bottom: var(--e-sm);
+  border-bottom: 1px solid var(--borde-sutil);
+}
+
+.detectar-cabecera h2 {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.detectar-lista {
+  list-style: none;
+  margin: 0;
+  padding: var(--e-xs);
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-xs);
+  border: 1px solid var(--borde-sutil);
+  border-radius: var(--radio-sm);
+  background-color: var(--fondo);
+}
+
+/* Fila: proceso arriba, título debajo (anula el botón por defecto). */
+.detectar-fila {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--e-xs);
+  width: 100%;
+  padding: var(--e-sm);
+  border: 1px solid transparent;
+  border-radius: var(--radio-sm);
+  font: var(--tipo-cuerpo);
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+  color: var(--texto);
+  background-color: transparent;
+}
+
+.detectar-fila:hover:enabled,
+.detectar-fila:focus-visible {
+  border-color: var(--borde);
+  background-color: var(--superficie);
+}
+
+.detectar-proceso {
+  width: 100%;
+  color: var(--acento-suave);
+}
+
+.detectar-titulo-ventana {
+  width: 100%;
+  font: var(--tipo-etiqueta-chica);
+  letter-spacing: var(--espaciado-etiqueta-chica);
+  color: var(--texto-apagado);
+}

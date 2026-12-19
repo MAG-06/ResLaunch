@@ -35,14 +35,15 @@ use std::time::Duration;
 use tauri::{AppHandle, State};
 
 use crate::casos_uso::{
-    AplicarModo, Consultas, ControlSesion, GestionarInicio, GestionarJuegos, IniciarJuego, Origen,
-    PuertosJuego, RecuperarSesion, Restaurar, TerminarSesion, TiemposVigilancia, TrabajadorAtajo,
+    AplicarModo, Consultas, ConsultasSteam, ControlSesion, GestionarInicio, GestionarJuegos,
+    IniciarJuego, Origen, PuertosJuego, RecuperarSesion, Restaurar, TerminarSesion,
+    TiemposVigilancia, TrabajadorAtajo,
 };
 use crate::dominio::{
-    AccionSalir, ErrorApp, EstadoAtajo, EstadoInicio, Evento, Juego, JuegoEntrada, Modo, Monitor,
-    SalirSolicitado, Sesion, TipoSesion,
+    AccionSalir, BibliotecaSteam, ErrorApp, EstadoAtajo, EstadoInicio, Evento, Juego, JuegoEntrada,
+    Modo, Monitor, SalirSolicitado, Sesion, TipoSesion, Ventana,
 };
-use crate::puertos::{Atajo, Inicio, Notificador, RepoPortadas, SelectorArchivos};
+use crate::puertos::{Atajo, Inicio, Notificador, RepoPortadas, SelectorArchivos, Steam, Ventanas};
 
 /// Cuánto se espera el turno al cerrar la app antes de saltarse la limpieza.
 const ESPERA_AL_SALIR: Duration = Duration::from_millis(300);
@@ -57,6 +58,8 @@ pub struct Estado {
     recuperar: RecuperarSesion,
     jugar: IniciarJuego,
     gestionar: GestionarJuegos,
+    /// Steam y ventanas abiertas (solo lectura, sin turno).
+    consultas_steam: ConsultasSteam,
     /// "Iniciar con Windows". No toca la sesión ni la pantalla, así que no
     /// toma el turno.
     inicio: GestionarInicio,
@@ -79,6 +82,8 @@ impl Estado {
         selector: Arc<dyn SelectorArchivos + Send + Sync>,
         portadas: Arc<dyn RepoPortadas + Send + Sync>,
         inicio: Arc<dyn Inicio + Send + Sync>,
+        steam: Arc<dyn Steam + Send + Sync>,
+        ventanas: Arc<dyn Ventanas + Send + Sync>,
         tiempos: TiemposVigilancia,
     ) -> Self {
         let control = Arc::new(ControlSesion::new());
@@ -95,10 +100,12 @@ impl Estado {
             repo.clone(),
             lanzador.clone(),
             portadas.clone(),
+            steam.clone(),
             control.clone(),
         );
         Self {
             consultas: Consultas::new(pantalla.clone(), repo.clone(), juegos.clone(), portadas),
+            consultas_steam: ConsultasSteam::new(steam, ventanas),
             aplicar: AplicarModo::new(pantalla.clone(), repo.clone()),
             terminar: TerminarSesion::new(pantalla.clone(), repo.clone()),
             restaurar: Arc::new(Restaurar::new(
@@ -325,6 +332,44 @@ pub async fn leer_portada(
     estado.consultas.leer_portada(&id)
 }
 
+/// Juegos instalados de Steam, con su ruta. Error: `FALLO_STEAM`. `async`
+/// para no frenar la ventana (lee archivos); no toma el turno.
+#[tauri::command]
+pub async fn listar_juegos_steam(estado: State<'_, Estado>) -> Result<BibliotecaSteam, ErrorApp> {
+    estado.consultas_steam.listar_juegos_steam()
+}
+
+/// Portada de un juego de Steam como `data:image/<tipo>;base64,…`, o `null`.
+/// Error: `DATOS_INVALIDOS` si el `appid` no es solo dígitos.
+/// `invoke("leer_portada_steam", { appid })`.
+#[tauri::command]
+pub async fn leer_portada_steam(
+    estado: State<'_, Estado>,
+    appid: String,
+) -> Result<Option<String>, ErrorApp> {
+    estado.consultas_steam.leer_portada_steam(&appid)
+}
+
+/// Pone la portada de un juego tomándola de Steam. Errores:
+/// `DATOS_INVALIDOS`, `IMAGEN_INVALIDA`, `JUEGO_NO_EXISTE`, `FALLO_GUARDAR`.
+/// `invoke("poner_portada_steam", { id, appid })`.
+#[tauri::command]
+pub async fn poner_portada_steam(
+    estado: State<'_, Estado>,
+    id: String,
+    appid: String,
+) -> Result<Juego, ErrorApp> {
+    estado.gestionar.poner_portada_steam(&id, &appid)
+}
+
+/// Ventanas abiertas, para el botón "Detectar". Sin errores (el `Result` es
+/// solo porque Tauri lo pide en los comandos `async` con `State`). `async`
+/// para no frenar la ventana; no toma el turno.
+#[tauri::command]
+pub async fn listar_ventanas(estado: State<'_, Estado>) -> Result<Vec<Ventana>, ErrorApp> {
+    Ok(estado.consultas_steam.listar_ventanas())
+}
+
 /// Responde en cuanto el juego se lanzó; la vigilancia sigue en su hilo
 /// (se suelta el `JoinHandle`).
 #[tauri::command]
@@ -366,7 +411,7 @@ mod tests {
     use crate::adaptadores::simulado::{
         AtajoSimulado, InicioSimulado, LanzadorSimulado, NotificadorMemoria, PantallaSimulada,
         RepoJuegosMemoria, RepoPortadasMemoria, RepoSesionMemoria, SelectorArchivosSimulado,
-        VigilanteSimulado,
+        SteamSimulado, VentanasSimulado, VigilanteSimulado,
     };
     use crate::casos_uso::AplicarModo;
     use crate::dominio::{Evento, Modo, Motivo};
@@ -391,10 +436,13 @@ mod tests {
                 lanzador: Arc::new(LanzadorSimulado::new(&[])),
                 vigilante: Arc::new(VigilanteSimulado::new()),
                 notificador: notificador.clone(),
+                steam: Arc::new(SteamSimulado::con_juegos()),
             },
             Arc::new(SelectorArchivosSimulado::new()),
             Arc::new(RepoPortadasMemoria::new()),
             Arc::new(InicioSimulado::new()),
+            Arc::new(SteamSimulado::con_juegos()),
+            Arc::new(VentanasSimulado::new()),
             TiemposVigilancia::default(),
         );
         Entorno {

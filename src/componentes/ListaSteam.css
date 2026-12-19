@@ -1,0 +1,71 @@
+.lista-steam {
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-sm);
+}
+
+.steam-estado {
+  padding: var(--e-sm) 0;
+}
+
+.steam-fallo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--e-sm);
+}
+
+.steam-scroll {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--borde-sutil);
+  border-radius: var(--radio-sm);
+  background-color: var(--fondo);
+}
+
+.steam-juegos {
+  list-style: none;
+  margin: 0;
+  padding: var(--e-xs);
+  display: flex;
+  flex-direction: column;
+  gap: var(--e-xs);
+}
+
+.fila-steam {
+  min-width: 0;
+}
+
+/* Fila con portada + nombre (anula el botón por defecto). */
+.fila-steam-boton {
+  display: flex;
+  align-items: center;
+  gap: var(--e-md);
+  width: 100%;
+  padding: var(--e-xs);
+  border: 1px solid transparent;
+  border-radius: var(--radio-sm);
+  font: var(--tipo-cuerpo);
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+  color: var(--texto);
+  background-color: transparent;
+}
+
+.fila-steam-boton:hover:enabled {
+  border-color: var(--borde);
+  color: var(--texto);
+  background-color: var(--superficie);
+}
+
+.fila-steam-boton.activa {
+  border-color: var(--acento);
+  color: var(--acento-suave);
+  background-color: var(--superficie-alta);
+}
+
+.fila-steam-nombre {
+  flex: 1;
+  min-width: 0;
+}

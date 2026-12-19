@@ -45,7 +45,9 @@ struct Estado {
     bloqueados: usize,
     llamadas_buscar: usize,
     llamadas_sigue_vivo: usize,
+    llamadas_foto: usize,
     pids_consultados: Vec<u32>,
+    fallar_foto: bool,
 }
 
 impl VigilanteSimulado {
@@ -102,6 +104,16 @@ impl VigilanteSimulado {
     pub fn llamadas(&self) -> (usize, usize) {
         let estado = bloquear(&self.estado);
         (estado.llamadas_buscar, estado.llamadas_sigue_vivo)
+    }
+
+    /// Cuántas veces se llamó a `foto`.
+    pub fn llamadas_foto(&self) -> usize {
+        bloquear(&self.estado).llamadas_foto
+    }
+
+    /// Con `true`, `foto()` devuelve `None` (foto fallida).
+    pub fn forzar_fallo_foto(&self, fallar: bool) {
+        bloquear(&self.estado).fallar_foto = fallar;
     }
 
     /// Pids por los que se preguntó en `sigue_vivo`, sin repetir seguidos.
@@ -162,6 +174,24 @@ impl Vigilante for VigilanteSimulado {
             .iter()
             .any(|v| v.pid == pid && v.viva_en(intento))
     }
+
+    fn foto(&self) -> Option<Vec<(u32, String)>> {
+        let mut estado = self.entrar();
+        estado.llamadas_foto += 1;
+        if estado.fallar_foto {
+            return None;
+        }
+        let intento = estado.intento;
+        let mut procesos = Vec::new();
+        for (nombre, vidas) in &estado.programas {
+            for vida in vidas {
+                if vida.viva_en(intento) {
+                    procesos.push((vida.pid, nombre.clone()));
+                }
+            }
+        }
+        Some(procesos)
+    }
 }
 
 #[cfg(test)]
@@ -189,5 +219,31 @@ mod tests {
         let v = VigilanteSimulado::new();
         assert_eq!(v.buscar("demo.exe"), None);
         assert!(!v.sigue_vivo(1, "demo.exe"));
+    }
+
+    #[test]
+    fn foto_devuelve_los_vivos_por_intento_o_none_si_falla() {
+        let v = VigilanteSimulado::new();
+        v.programar("juego.exe", vec![Vida::new(10, 2, Some(4))]);
+        v.programar("launcher.exe", vec![Vida::new(20, 1, None)]);
+
+        // Intento 1: solo launcher.
+        assert_eq!(v.foto(), Some(vec![(20, "launcher.exe".to_string())]));
+        // Intento 2: launcher y juego.
+        let mut foto = v.foto().unwrap();
+        foto.sort();
+        assert_eq!(
+            foto,
+            vec![
+                (10, "juego.exe".to_string()),
+                (20, "launcher.exe".to_string())
+            ]
+        );
+        assert_eq!(v.llamadas_foto(), 2);
+
+        // Foto fallida: None (pero cuenta como intento).
+        v.forzar_fallo_foto(true);
+        assert_eq!(v.foto(), None);
+        assert_eq!(v.llamadas_foto(), 3);
     }
 }
