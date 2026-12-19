@@ -2,7 +2,8 @@
 setlocal enableextensions
 
 rem Uso: preparar.cmd debug | release
-rem Arma dist-msix\ con el .exe, el manifiesto y los 3 iconos del manifiesto.
+rem Arma dist-msix\ con el .exe, el manifiesto y los iconos del manifiesto
+rem (los base y todas sus variantes por escala y targetsize).
 rem NO empaqueta, NO firma, NO registra y NO pide administrador.
 rem El paquete final lo arma winapp CLI (deja su copia en dist-msix-appx\,
 rem que este script no toca).
@@ -44,9 +45,13 @@ mkdir "%SALIDA%\Assets" || (echo ERROR: no se pudo crear "%SALIDA%\Assets".& pop
 echo [3/3] Copiando archivos...
 copy /y "%EXE%" "%SALIDA%\reslaunch.exe" >nul || (echo ERROR: no se pudo copiar el ejecutable.& popd & exit /b 1)
 copy /y "%MANIFIESTO%" "%SALIDA%\Package.appxmanifest" >nul || (echo ERROR: no se pudo copiar el manifiesto.& popd & exit /b 1)
+rem Iconos: el base y todas sus variantes por escala.
 for %%A in (StoreLogo Square44x44Logo Square150x150Logo) do (
   copy /y "%ICONOS%\%%A.png" "%SALIDA%\Assets\%%A.png" >nul || (echo ERROR: falta el icono %%A.png.& popd & exit /b 1)
+  copy /y "%ICONOS%\%%A.scale-*.png" "%SALIDA%\Assets\" >nul || (echo ERROR: faltan las escalas de %%A.& popd & exit /b 1)
 )
+rem Variantes targetsize (con placa y _altform-unplated) solo del icono de 44x44.
+copy /y "%ICONOS%\Square44x44Logo.targetsize-*.png" "%SALIDA%\Assets\" >nul || (echo ERROR: faltan las variantes targetsize de Square44x44Logo.& popd & exit /b 1)
 
 popd
 echo.

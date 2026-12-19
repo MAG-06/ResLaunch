@@ -1,6 +1,6 @@
 [package]
 name = "reslaunch"
-version = "0.8.1"
+version = "1.0.0"
 description = "Cambia la resolución del monitor al abrir un juego y la restaura al cerrarlo (Windows, Tauri 2 + React)."
 authors = ["MAG-06"]
 repository = "https://github.com/MAG-06/ResLaunch"
