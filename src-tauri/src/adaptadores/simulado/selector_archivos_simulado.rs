@@ -58,7 +58,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::adaptadores::simulado::{LanzadorSimulado, RepoSesionMemoria};
+    use crate::adaptadores::simulado::{LanzadorSimulado, RepoSesionMemoria, SteamSimulado};
     use crate::casos_uso::{ControlSesion, GestionarJuegos};
     use crate::dominio::{JuegoEntrada, MONITOR_PRINCIPAL, Perfil};
     use crate::puertos::{Lanzador, RepoJuegos};
@@ -95,6 +95,7 @@ mod tests {
             Arc::new(RepoSesionMemoria::default()),
             Arc::new(LanzadorSimulado::new(&[])),
             Arc::new(RepoPortadasMemoria::con_demo()),
+            Arc::new(SteamSimulado::con_juegos()),
             Arc::new(ControlSesion::new()),
         );
         let ruta = SelectorArchivosSimulado::new().elegir_imagen().unwrap();
@@ -115,6 +116,7 @@ mod tests {
             Arc::new(RepoSesionMemoria::default()),
             lanzador.clone(),
             Arc::new(RepoPortadasMemoria::new()),
+            Arc::new(SteamSimulado::con_juegos()),
             Arc::new(ControlSesion::new()),
         );
 

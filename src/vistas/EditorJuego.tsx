@@ -1,15 +1,25 @@
 // Crear y editar un juego, con su portada. Solo usa hooks; nada de invoke ni listen.
+// El switch NOOB/PRO cambia solo los campos del medio (CamposNoob / CamposPro);
+// portada, nombre y los botones de abajo no se mueven, y los dos modos editan
+// los mismos datos del borrador.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { Confirmacion } from "../componentes/Confirmacion";
+import { DetectarProceso } from "../componentes/DetectarProceso";
+import { InterruptorModo } from "../componentes/InterruptorModo";
 import { MensajeError } from "../componentes/MensajeError";
 import { Portada } from "../componentes/Portada";
-import { SelectorModo } from "../componentes/SelectorModo";
+import type { PropsSelectorMonitor } from "../componentes/SelectorMonitor";
+import type { Preset } from "../componentes/ToggleEstirada";
+import { pedirPortadaSteam, type Miniaturas } from "../hooks/portadas";
 import { useElegirExe, useElegirImagen, type Resultado } from "../hooks/useJuegos";
+import { useModoEditor } from "../hooks/useModoEditor";
 import { useModos } from "../hooks/useModos";
 import { usePortadas } from "../hooks/usePortadas";
 import { useSesion } from "../hooks/useSesion";
+import { useSteam } from "../hooks/useSteam";
+import { useVentanas } from "../hooks/useVentanas";
 import {
   aEntrada,
   borradorDe,
@@ -21,28 +31,41 @@ import {
 } from "../modelo/borrador";
 import {
   MONITOR_PRINCIPAL,
+  anchoEstirado43,
   buscarPorClave,
-  elegirPreseleccion,
   etiquetaMonitor,
-  formatearModo,
   mismoModo,
-  modosObjetivo,
+  modoEstirado43,
+  modoNormal,
   nombreExe,
+  presetDe,
+  preseleccionNoob,
   resolverMonitor,
 } from "../modelo/modos";
-import { CODIGOS, type ErrorApp, type Juego, type JuegoEntrada } from "../modelo/tipos";
+import { appidDe, esRiot, nombreTrasElegirSteam } from "../modelo/steam";
+import {
+  CODIGOS,
+  type ErrorApp,
+  type Juego,
+  type JuegoEntrada,
+  type JuegoSteam,
+  type Ventana,
+} from "../modelo/tipos";
 
+import { CamposNoob } from "./editor/CamposNoob";
+import { CamposPro } from "./editor/CamposPro";
 import "./EditorJuego.css";
 
-const AVISO_SIN_1440 =
-  "No aparece 1440x1080: créala como resolución personalizada en el panel de tu tarjeta gráfica (AMD Software, Panel de control de NVIDIA…)";
-
 const NOTA_PORTADA = "PNG, JPG o WebP · máx. 2 MB";
+
+const AVISO_RIOT =
+  "Riot Client: dale JUGAR dentro del cliente de Riot en los primeros 120 s, o ResLaunch restaura la pantalla sola.";
 
 /** Lo que el editor necesita de la lista de juegos. */
 export interface AccionesJuego {
   guardar: (juego: JuegoEntrada) => Promise<Resultado<Juego>>;
   ponerPortada: (id: string, ruta: string) => Promise<Resultado<Juego>>;
+  ponerPortadaSteam: (id: string, appid: string) => Promise<Resultado<Juego>>;
   quitarPortada: (id: string) => Promise<Resultado<Juego>>;
 }
 
@@ -58,6 +81,14 @@ interface Props {
   onGuardadoSinPortada: (juego: Juego, error: ErrorApp) => void;
 }
 
+/** Aviso tras BUSCAR .EXE: qué se quitó del juego de Steam anterior. */
+function avisoTrasBuscar(teniaSteam: boolean, teniaProceso: boolean): string | null {
+  if (teniaSteam && teniaProceso) return "Se quitaron los datos de Steam y el proceso a vigilar.";
+  if (teniaSteam) return "Se quitaron los datos de Steam.";
+  if (teniaProceso) return "Se quitó el proceso a vigilar.";
+  return null;
+}
+
 export function EditorJuego({
   juego,
   errorPortadaInicial = null,
@@ -68,6 +99,9 @@ export function EditorJuego({
   const sesion = useSesion();
   const exe = useElegirExe();
   const imagen = useElegirImagen();
+  const editor = useModoEditor();
+  const steam = useSteam();
+  const ventanas = useVentanas();
 
   const [inicial] = useState<Borrador>(() => (juego ? borradorDe(juego) : borradorVacio()));
   const [b, setB] = useState<Borrador>(inicial);
@@ -96,16 +130,41 @@ export function EditorJuego({
   const [guardado, setGuardado] = useState<Juego | null>(juego);
   // Juego nuevo: la imagen elegida se pone al guardar.
   const [pendiente, setPendiente] = useState<string | null>(null);
+  // Portada de Steam elegida (appid), aún sin guardar. Se pone al GUARDAR.
+  const [pendienteSteam, setPendienteSteam] = useState<string | null>(null);
   const [errorPortada, setErrorPortada] = useState<ErrorApp | null>(errorPortadaInicial);
   const [cambiandoPortada, setCambiandoPortada] = useState(false);
   const cambiandoPortadaRef = useRef(false);
+  // El último nombre puesto al elegir un juego de Steam (para la regla del nombre).
+  const [ultimoSteam, setUltimoSteam] = useState<string | null>(null);
+  // Aviso transitorio tras BUSCAR .EXE en NOOB.
+  const [avisoBuscar, setAvisoBuscar] = useState<string | null>(null);
 
   const listaPortada = useMemo(() => (guardado ? [guardado] : []), [guardado]);
   const portadas = usePortadas(listaPortada);
   const miniPortada = guardado ? portadas.get(guardado.id) : null;
-  const urlPortada = miniPortada === undefined ? undefined : (miniPortada?.grande ?? null);
+  const urlGuardada = miniPortada === undefined ? undefined : (miniPortada?.grande ?? null);
   const leyendoPortada = guardado !== null && guardado.portada !== null && miniPortada === undefined;
-  const tienePortada = guardado ? guardado.portada !== null : pendiente !== null;
+
+  // Vista previa de la portada de Steam pendiente (juego nuevo o existente sin portada).
+  const [miniSteam, setMiniSteam] = useState<Miniaturas | null>(null);
+  useEffect(() => {
+    if (pendienteSteam === null) {
+      setMiniSteam(null);
+      return;
+    }
+    let vivo = true;
+    void pedirPortadaSteam(pendienteSteam).then((m) => {
+      if (vivo) setMiniSteam(m);
+    });
+    return () => {
+      vivo = false;
+    };
+  }, [pendienteSteam]);
+
+  const urlPortada = pendienteSteam !== null ? (miniSteam?.grande ?? null) : urlGuardada;
+  const tienePortada =
+    (guardado?.portada ?? null) !== null || pendiente !== null || pendienteSteam !== null;
 
   // ---------- Monitor ----------
   const conectado = monitor !== null;
@@ -123,10 +182,11 @@ export function EditorJuego({
   else if (extra === null) opcionExtra = cargando ? b.monitor_id : `${b.monitor_id} · No conectado`;
 
   // ---------- Modo ----------
-  const preseleccion = useMemo(
-    () => elegirPreseleccion(modos, monitor?.modo_actual),
-    [modos, monitor],
-  );
+  // Una sola preselección para NOOB y PRO: ESTIRADA 4:3 de la regla o, si no
+  // existe, NORMAL. Así cambiar de modo del editor (o de monitor, con el toggle
+  // sin tocar) nunca cambia el modo de un juego nuevo, y un juego nuevo nunca
+  // cae en "ajustes de PRO".
+  const preseleccion = useMemo(() => preseleccionNoob(modos, monitor), [modos, monitor]);
   // Un modo guardado que no está en la lista del monitor se muestra igual.
   const fueraDeLista = b.modo !== null && !modos.some((m) => mismoModo(m, b.modo));
   const modosMostrados = fueraDeLista && b.modo ? [b.modo, ...modos] : modos;
@@ -138,6 +198,25 @@ export function EditorJuego({
     cambiar({ modo: inicial.modo === null && mismoModo(modo, preseleccion) ? null : modo });
   }
 
+  // ---------- NOOB: NORMAL / ESTIRADA 4:3 ----------
+  const preset = presetDe(seleccionado, monitor, modos);
+  const estiradaDisponible = monitor !== null && modoEstirado43(modos, monitor.modo_actual) !== null;
+  const tieneAjustePro = conectado && !cargando && seleccionado !== null && preset === null;
+  const avisoEstira =
+    conectado && !cargando && monitor && !estiradaDisponible
+      ? `No aparece ${anchoEstirado43(monitor.modo_actual.alto)}x${monitor.modo_actual.alto}: créala como resolución personalizada en el panel de tu tarjeta gráfica (AMD Software, Panel de control de NVIDIA…)`
+      : null;
+
+  function alElegirPreset(p: Preset) {
+    if (!monitor) return;
+    if (p === "normal") {
+      cambiar({ modo: modoNormal(monitor) });
+      return;
+    }
+    const estirada = modoEstirado43(modos, monitor.modo_actual);
+    if (estirada) cambiar({ modo: estirada });
+  }
+
   // ---------- Probar perfil ----------
   const ocupado = sesion.estado === "aplicando" || sesion.estado === "restaurando";
   const sesionActiva = sesion.sesion?.activa === true;
@@ -146,7 +225,6 @@ export function EditorJuego({
   // Con los datos de la sesión dañados, primero hay que restaurar.
   const { sesionIlegible } = sesion;
   const esElActual = mismoModo(seleccionado, monitor?.modo_actual);
-  const falta1440 = conectado && !cargando && modos.length > 0 && modosObjetivo(modos).length === 0;
 
   // ---------- Guardar ----------
   const [guardando, setGuardando] = useState(false);
@@ -164,6 +242,38 @@ export function EditorJuego({
   // Un solo diálogo de Windows a la vez.
   const dialogoAbierto = exe.buscando || imagen.buscando;
 
+  // ---------- Steam (NOOB) ----------
+  const appidSeleccionado = appidDe(b.argumentos);
+  const faltaSeleccionado =
+    appidSeleccionado !== null &&
+    steam.estado === "ok" &&
+    !steam.juegos.some((j) => j.appid === appidSeleccionado);
+  const exeDirecto =
+    b.ruta_exe.trim() !== "" && appidSeleccionado === null ? nombreExe(b.ruta_exe) : null;
+  // Aviso del cliente de Riot (tarda en abrir el juego), en NOOB y en PRO.
+  const avisoRiot = esRiot(b.ruta_exe) ? AVISO_RIOT : null;
+
+  // ---------- DETECTAR (PRO) ----------
+  const [detectarAbierto, setDetectarAbierto] = useState(false);
+  function abrirDetectar() {
+    ventanas.cargar();
+    setDetectarAbierto(true);
+  }
+  function onElegirVentana(v: Ventana) {
+    cambiar({ proceso_vigilar: v.proceso });
+    setDetectarAbierto(false);
+  }
+
+  function onCambiarRuta(valor: string) {
+    cambiar({ ruta_exe: valor });
+    setErrorExe(null);
+  }
+
+  function onCambiarMonitor(monitorId: string) {
+    cambiar({ monitor_id: monitorId, modo: null });
+  }
+
+  // Para PRO (hoy): elegir el .exe no toca argumentos ni proceso.
   async function alBuscar() {
     const r = await exe.buscar();
     if (!montado.current) return;
@@ -177,6 +287,41 @@ export function EditorJuego({
     }
   }
 
+  // Para NOOB: el .exe es un juego directo; se limpian Steam y proceso.
+  async function alBuscarNoob() {
+    const r = await exe.buscar();
+    if (!montado.current) return;
+    if (!r.ok) {
+      setErrorArriba(r.error);
+      return;
+    }
+    if (r.valor === null) return;
+    const teniaSteam = appidDe(b.argumentos) !== null;
+    const teniaProceso = b.proceso_vigilar.trim() !== "";
+    cambiar({ ruta_exe: r.valor, argumentos: "", proceso_vigilar: "" });
+    setErrorExe(null);
+    setPendienteSteam(null);
+    setAvisoBuscar(avisoTrasBuscar(teniaSteam, teniaProceso));
+  }
+
+  function onElegirSteam(juegoSteam: JuegoSteam) {
+    if (steam.rutaSteam === null) return;
+    cambiar({
+      ruta_exe: steam.rutaSteam,
+      argumentos: `-applaunch ${juegoSteam.appid}`,
+      proceso_vigilar: "",
+      nombre: nombreTrasElegirSteam(b.nombre, ultimoSteam, juegoSteam.nombre),
+    });
+    setUltimoSteam(juegoSteam.nombre);
+    setAvisoBuscar(null);
+    setErrorExe(null);
+    setErrorPortada(null);
+    setPendiente(null);
+    // Portada de Steam: en un juego nuevo, o en uno existente SIN portada.
+    // Si ya tiene una, no se toca (se cambia con CAMBIAR).
+    setPendienteSteam(!guardado || guardado.portada === null ? juegoSteam.appid : null);
+  }
+
   async function alCambiarPortada() {
     if (cambiandoPortadaRef.current) return;
     const r = await imagen.buscar();
@@ -188,6 +333,8 @@ export function EditorJuego({
     const ruta = r.valor;
     if (ruta === null) return;
     setErrorPortada(null);
+    // Elegir una imagen propia descarta una portada de Steam pendiente.
+    setPendienteSteam(null);
 
     // Juego nuevo: se pone después de guardar.
     if (!guardado) {
@@ -209,6 +356,11 @@ export function EditorJuego({
   async function alQuitarPortada() {
     if (cambiandoPortadaRef.current) return;
     setErrorPortada(null);
+    // Portada de Steam pendiente: solo se descarta (no se guardó nada).
+    if (pendienteSteam !== null) {
+      setPendienteSteam(null);
+      return;
+    }
     if (!guardado) {
       setPendiente(null);
       return;
@@ -243,13 +395,21 @@ export function EditorJuego({
       return;
     }
 
-    // Juego nuevo con imagen elegida: ahora que tiene id, se le pone la portada.
-    if (!guardado && pendiente !== null) {
+    // Portada de Steam: juego nuevo, o existente sin portada (si ya tenía, no se toca).
+    if (pendienteSteam !== null && (!guardado || r.valor.portada === null)) {
+      const rp = await acciones.ponerPortadaSteam(r.valor.id, pendienteSteam);
+      guardandoRef.current = false;
+      if (!montado.current) return;
+      if (!rp.ok) {
+        onGuardadoSinPortada(r.valor, rp.error);
+        return;
+      }
+    } else if (!guardado && pendiente !== null) {
+      // Juego nuevo con imagen propia: ahora que tiene id, se le pone la portada.
       const rp = await acciones.ponerPortada(r.valor.id, pendiente);
       guardandoRef.current = false;
       if (!montado.current) return;
       if (!rp.ok) {
-        // El juego ya quedó guardado: se sigue editando ese juego, con el error.
         onGuardadoSinPortada(r.valor, rp.error);
         return;
       }
@@ -260,11 +420,22 @@ export function EditorJuego({
 
   function alCancelar() {
     // La portada de un juego existente ya se guardó: no cuenta como cambio.
-    if (mismoBorrador(inicial, b) && pendiente === null) onSalir();
+    if (mismoBorrador(inicial, b) && pendiente === null && pendienteSteam === null) onSalir();
     else setConfirmarSalida(true);
   }
 
   const titulo = juego ? `EDITAR «${juego.nombre}»` : "AGREGAR JUEGO";
+
+  const propsMonitor: PropsSelectorMonitor = {
+    valor: b.monitor_id,
+    principal,
+    otrosMonitores,
+    opcionExtra,
+    monitor,
+    noConectado,
+    deshabilitado: bloqueado,
+    onCambiar: onCambiarMonitor,
+  };
 
   return (
     <section className="editor">
@@ -277,6 +448,8 @@ export function EditorJuego({
         {errorArriba && (
           <MensajeError codigo={errorArriba.codigo} mensaje={errorArriba.mensaje} alerta />
         )}
+
+        <InterruptorModo modo={editor.modo} onCambiar={editor.ponerModo} deshabilitado={bloqueado} />
 
         <div className="editor-arriba">
           <div className="editor-portada">
@@ -311,6 +484,9 @@ export function EditorJuego({
                 {nombreExe(pendiente)} · se pone al guardar
               </span>
             )}
+            {pendienteSteam !== null && (
+              <span className="nota">portada de Steam · se pone al guardar</span>
+            )}
             <span className="nota">
               {guardado ? `${NOTA_PORTADA} · se guarda al momento` : NOTA_PORTADA}
             </span>
@@ -338,107 +514,62 @@ export function EditorJuego({
                 <MensajeError codigo={null} mensaje={errores.nombre} enLinea />
               )}
             </label>
-
-            <div className="campo-form">
-              <label htmlFor="editor-programa" className="etiqueta">
-                Programa
-              </label>
-              <div className="fila-campo">
-                <input
-                  id="editor-programa"
-                  type="text"
-                  value={b.ruta_exe}
-                  disabled={bloqueado}
-                  onChange={(e) => {
-                    cambiar({ ruta_exe: e.currentTarget.value });
-                    setErrorExe(null);
-                  }}
-                  aria-invalid={(intento && errores.ruta_exe !== undefined) || errorExe !== null}
-                />
-                <button
-                  type="button"
-                  onClick={() => void alBuscar()}
-                  disabled={bloqueado || dialogoAbierto}
-                >
-                  {exe.buscando ? "BUSCANDO…" : "BUSCAR…"}
-                </button>
-              </div>
-              {intento && errores.ruta_exe && (
-                <MensajeError codigo={null} mensaje={errores.ruta_exe} enLinea />
-              )}
-              {errorExe && (
-                <MensajeError codigo={errorExe.codigo} mensaje={errorExe.mensaje} enLinea alerta />
-              )}
-            </div>
           </div>
         </div>
 
-        <div className="editor-dos">
-          <label className="campo-form">
-            <span className="etiqueta">Argumentos</span>
-            <input
-              type="text"
-              value={b.argumentos}
-              placeholder="Opcional"
-              disabled={bloqueado}
-              onChange={(e) => cambiar({ argumentos: e.currentTarget.value })}
-            />
-          </label>
-
-          <label className="campo-form">
-            <span className="etiqueta">Proceso a vigilar</span>
-            <input
-              type="text"
-              value={b.proceso_vigilar}
-              placeholder={nombreExe(b.ruta_exe) || "Juego.exe"}
-              disabled={bloqueado}
-              onChange={(e) => cambiar({ proceso_vigilar: e.currentTarget.value })}
-            />
-          </label>
-        </div>
-
-        <div className="editor-dos editor-perfil">
-          <label className="campo-form">
-            <span className="etiqueta">Monitor</span>
-            <select
-              value={b.monitor_id}
-              disabled={bloqueado}
-              onChange={(e) => cambiar({ monitor_id: e.currentTarget.value, modo: null })}
-            >
-              <option value={MONITOR_PRINCIPAL}>
-                {principal ? etiquetaMonitor(principal) : "Principal"}
-              </option>
-              {otrosMonitores.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {etiquetaMonitor(m)}
-                </option>
-              ))}
-              {opcionExtra !== null && <option value={b.monitor_id}>{opcionExtra}</option>}
-            </select>
-            {monitor && (
-              <span className="nota">Modo actual: {formatearModo(monitor.modo_actual)}</span>
-            )}
-            {noConectado && (
-              <span className="aviso">Ese monitor no está conectado. Se conserva el perfil guardado.</span>
-            )}
-          </label>
-
-          <div className="campo-form">
-            <SelectorModo
-              modos={modosMostrados}
-              seleccionado={seleccionado}
-              deshabilitado={bloqueado || !conectado}
-              onCambiar={alElegirModo}
-            />
-            {fueraDeLista && conectado && !cargando && (
-              <span className="aviso">Ese modo no aparece en la lista de este monitor.</span>
-            )}
-            {falta1440 && <span className="aviso">{AVISO_SIN_1440}</span>}
-            {errorModos && (
-              <MensajeError codigo={errorModos.codigo} mensaje={errorModos.mensaje} enLinea alerta />
-            )}
-          </div>
-        </div>
+        {editor.modo === "pro" ? (
+          <CamposPro
+            b={b}
+            cambiar={cambiar}
+            bloqueado={bloqueado}
+            dialogoAbierto={dialogoAbierto}
+            intento={intento}
+            errorRutaExe={errores.ruta_exe}
+            errorExe={errorExe}
+            buscandoExe={exe.buscando}
+            onBuscarExe={() => void alBuscar()}
+            onCambiarRuta={onCambiarRuta}
+            onDetectar={abrirDetectar}
+            avisoRiot={avisoRiot}
+            monitor={propsMonitor}
+            modosMostrados={modosMostrados}
+            seleccionado={seleccionado}
+            onElegirModo={alElegirModo}
+            conectado={conectado}
+            cargando={cargando}
+            fueraDeLista={fueraDeLista}
+            avisoFaltaModo={avisoEstira}
+            errorModos={errorModos}
+          />
+        ) : (
+          <CamposNoob
+            estadoSteam={steam.estado}
+            juegosSteam={steam.juegos}
+            errorSteam={steam.error}
+            appidSeleccionado={appidSeleccionado}
+            faltaSeleccionado={faltaSeleccionado}
+            onElegirSteam={onElegirSteam}
+            onReintentarSteam={steam.recargar}
+            buscandoExe={exe.buscando}
+            dialogoAbierto={dialogoAbierto}
+            onBuscarExe={() => void alBuscarNoob()}
+            exeDirecto={exeDirecto}
+            avisoBuscar={avisoBuscar}
+            avisoRiot={avisoRiot}
+            errorExe={errorExe}
+            intento={intento}
+            errorFaltaPrograma={errores.ruta_exe}
+            bloqueado={bloqueado}
+            preset={preset}
+            presetDeshabilitado={bloqueado || !conectado || cargando}
+            estiradaDisponible={estiradaDisponible}
+            avisoFaltaModo={avisoEstira}
+            tieneAjustePro={tieneAjustePro}
+            onElegirPreset={alElegirPreset}
+            mostrarMonitor={monitores.length > 1 || b.monitor_id !== MONITOR_PRINCIPAL}
+            monitor={propsMonitor}
+          />
+        )}
 
         <div className="editor-pie">
           <div className="editor-botones">
@@ -477,6 +608,14 @@ export function EditorJuego({
           )}
         </div>
       </form>
+
+      <DetectarProceso
+        abierta={detectarAbierto}
+        ventanas={ventanas.ventanas}
+        cargando={ventanas.cargando}
+        onElegir={onElegirVentana}
+        onCerrar={() => setDetectarAbierto(false)}
+      />
 
       <Confirmacion
         abierta={confirmarSalida}

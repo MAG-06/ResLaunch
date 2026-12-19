@@ -26,6 +26,9 @@ impl RepoJuegosMemoria {
     pub const RUTA_DEMO: &'static str = r"C:\Juegos\Demo\demo.exe";
     pub const ID_SIN_EXE: &'static str = "juego-sin-exe";
     pub const RUTA_SIN_EXE: &'static str = r"C:\Juegos\Falta\falta.exe";
+    pub const ID_STEAM: &'static str = "juego-steam";
+    pub const RUTA_STEAM: &'static str = r"C:\Steam\steam.exe";
+    pub const APPID_STEAM: &'static str = "480";
 
     pub fn new(juegos: Vec<Juego>) -> Self {
         Self {
@@ -44,6 +47,18 @@ impl RepoJuegosMemoria {
         Self::new(vec![
             Self::juego(Self::ID_DEMO, "Juego de prueba", Self::RUTA_DEMO),
             Self::juego(Self::ID_SIN_EXE, "Juego sin exe", Self::RUTA_SIN_EXE),
+        ])
+    }
+
+    /// Los de ejemplo más uno que se lanza con Steam (`steam.exe
+    /// -applaunch`) y se vigila por carpeta, para ver ese flujo en simulado.
+    pub fn con_ejemplos_y_steam() -> Self {
+        let mut steam = Self::juego(Self::ID_STEAM, "Juego de Steam (demo)", Self::RUTA_STEAM);
+        steam.argumentos = format!("-applaunch {}", Self::APPID_STEAM);
+        Self::new(vec![
+            Self::juego(Self::ID_DEMO, "Juego de prueba", Self::RUTA_DEMO),
+            Self::juego(Self::ID_SIN_EXE, "Juego sin exe", Self::RUTA_SIN_EXE),
+            steam,
         ])
     }
 

@@ -27,6 +27,7 @@ impl ErrorApp {
     pub const JUEGO_EN_USO: &'static str = "JUEGO_EN_USO";
     pub const IMAGEN_INVALIDA: &'static str = "IMAGEN_INVALIDA";
     pub const FALLO_INICIO: &'static str = "FALLO_INICIO";
+    pub const FALLO_STEAM: &'static str = "FALLO_STEAM";
 
     fn nuevo(codigo: &str, mensaje: &str) -> Self {
         Self {
@@ -148,6 +149,14 @@ impl ErrorApp {
         )
     }
 
+    /// No se pudo leer Steam o el juego ya no está instalado.
+    pub fn fallo_steam() -> Self {
+        Self::nuevo(
+            Self::FALLO_STEAM,
+            "No se pudo leer Steam o el juego ya no está instalado.",
+        )
+    }
+
     /// `DATOS_INVALIDOS` de un juego concreto (`games.json` se leyó bien).
     pub fn juego_invalido(nombre: &str) -> Self {
         Self {
@@ -210,6 +219,7 @@ mod tests {
             ),
             (ErrorApp::juego_invalido("Brawl"), ErrorApp::DATOS_INVALIDOS),
             (ErrorApp::fallo_inicio(), ErrorApp::FALLO_INICIO),
+            (ErrorApp::fallo_steam(), ErrorApp::FALLO_STEAM),
         ];
         for (error, codigo) in casos {
             assert!(error.es(codigo), "{error}");

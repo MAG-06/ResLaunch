@@ -24,7 +24,7 @@ use casos_uso::{PuertosJuego, TiemposVigilancia};
 use comandos::Estado;
 use puertos::{
     Atajo, Inicio, Lanzador, Pantalla, RepoJuegos, RepoPortadas, RepoSesion, SelectorArchivos,
-    Vigilante,
+    Steam, Ventanas, Vigilante,
 };
 
 #[cfg(all(not(windows), not(feature = "simulado")))]
@@ -41,6 +41,8 @@ struct Adaptadores {
     portadas: Arc<dyn RepoPortadas + Send + Sync>,
     atajo: Arc<dyn Atajo + Send + Sync>,
     inicio: Arc<dyn Inicio + Send + Sync>,
+    steam: Arc<dyn Steam + Send + Sync>,
+    ventanas: Arc<dyn Ventanas + Send + Sync>,
 }
 
 /// Con `--features simulado`: todo en memoria. No toca la resolución real,
@@ -55,14 +57,22 @@ struct Adaptadores {
 #[cfg(feature = "simulado")]
 fn crear_adaptadores(_app: &tauri::App, _empaquetada: bool) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::simulado::{
-        AtajoSimulado, InicioSimulado, LanzadorSimulado, PantallaSimulada, RepoJuegosMemoria,
-        RepoPortadasMemoria, RepoSesionMemoria, SelectorArchivosSimulado, VigilanteSimulado,
+        AtajoSimulado, InicioSimulado, LanzadorSimulado, ModoSteamSimulado, PantallaSimulada,
+        RUTA_STEAM_SIMULADO, RepoJuegosMemoria, RepoPortadasMemoria, RepoSesionMemoria,
+        SelectorArchivosSimulado, SteamSimulado, VentanasSimulado, VigilanteSimulado,
     };
     use dominio::Modo;
 
     registrar!("[reslaunch] modo simulado: no se toca la pantalla ni se abren juegos");
     let vigilante = Arc::new(VigilanteSimulado::demo());
-    let lanzador = LanzadorSimulado::new(&[RepoJuegosMemoria::RUTA_DEMO]);
+    // Acepta el exe del "Juego de prueba", el steam.exe del juego de Steam demo
+    // y el steam.exe que informa la biblioteca de Steam simulada, para que un
+    // juego agregado desde la lista de Steam se pueda guardar y jugar.
+    let lanzador = LanzadorSimulado::new(&[
+        RepoJuegosMemoria::RUTA_DEMO,
+        RepoJuegosMemoria::RUTA_STEAM,
+        RUTA_STEAM_SIMULADO,
+    ]);
     lanzador.reiniciar_al_lanzar(vigilante.clone());
     // Dos monitores: el principal con modelo y un secundario sin modelo.
     let pantalla = PantallaSimulada::new();
@@ -78,7 +88,7 @@ fn crear_adaptadores(_app: &tauri::App, _empaquetada: bool) -> Result<Adaptadore
     Ok(Adaptadores {
         pantalla: Arc::new(pantalla),
         repo: Arc::new(RepoSesionMemoria::default()),
-        juegos: Arc::new(RepoJuegosMemoria::con_ejemplos()),
+        juegos: Arc::new(RepoJuegosMemoria::con_ejemplos_y_steam()),
         lanzador: Arc::new(lanzador),
         vigilante,
         // "Elige" siempre el exe del "Juego de prueba", que el lanzador acepta.
@@ -86,6 +96,12 @@ fn crear_adaptadores(_app: &tauri::App, _empaquetada: bool) -> Result<Adaptadore
         portadas: Arc::new(RepoPortadasMemoria::con_demo()),
         atajo: Arc::new(AtajoSimulado::new(true)),
         inicio: Arc::new(InicioSimulado::new()),
+        // Solo en simulado: RESLAUNCH_SIM_STEAM = sin_steam | vacio | fallo
+        // (sin ella, los 3 juegos de ejemplo).
+        steam: Arc::new(SteamSimulado::new(ModoSteamSimulado::desde_variable(
+            std::env::var("RESLAUNCH_SIM_STEAM").ok().as_deref(),
+        ))),
+        ventanas: Arc::new(VentanasSimulado::new()),
     })
 }
 
@@ -97,7 +113,8 @@ fn crear_adaptadores(app: &tauri::App, empaquetada: bool) -> Result<Adaptadores,
     use adaptadores::json::{RepoJuegosJson, RepoPortadasDisco, RepoSesionJson};
     use adaptadores::windows::{
         AtajoWindows, InicioStartup, InicioWindows, LanzadorWindows, PantallaWindows,
-        SelectorArchivosWindows, VigilanteWindows, carpeta_datos, copia_inicial,
+        SelectorArchivosWindows, SteamWindows, VentanasWindows, VigilanteWindows, carpeta_datos,
+        copia_inicial,
     };
 
     // Tauri vive solo aquí: `lib.rs` resuelve la ruta normal y la pasa.
@@ -133,6 +150,8 @@ fn crear_adaptadores(app: &tauri::App, empaquetada: bool) -> Result<Adaptadores,
         portadas: Arc::new(RepoPortadasDisco::new(carpeta)),
         atajo: Arc::new(AtajoWindows::new()),
         inicio,
+        steam: Arc::new(SteamWindows::new()),
+        ventanas: Arc::new(VentanasWindows::new()),
     })
 }
 
@@ -215,12 +234,15 @@ pub fn run() {
                 lanzador: a.lanzador,
                 vigilante: a.vigilante,
                 notificador: Arc::new(NotificadorTauri::new(app.handle().clone())),
+                steam: a.steam.clone(),
             };
             let estado = Estado::new(
                 puertos,
                 a.selector,
                 a.portadas,
                 a.inicio,
+                a.steam,
+                a.ventanas,
                 TiemposVigilancia::default(),
             );
             // Síncrono: cuando React lea `estado_sesion`, la sesión vieja ya
@@ -272,6 +294,10 @@ pub fn run() {
             comandos::poner_portada,
             comandos::quitar_portada,
             comandos::leer_portada,
+            comandos::listar_juegos_steam,
+            comandos::leer_portada_steam,
+            comandos::poner_portada_steam,
+            comandos::listar_ventanas,
             comandos::jugar,
             comandos::detener,
             comandos::estado_inicio,

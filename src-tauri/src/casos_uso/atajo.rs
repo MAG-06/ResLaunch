@@ -92,7 +92,7 @@ mod tests {
     use super::*;
     use crate::adaptadores::simulado::{
         AtajoSimulado, LanzadorSimulado, NotificadorMemoria, PantallaSimulada, RepoJuegosMemoria,
-        RepoSesionMemoria, Vida, VigilanteSimulado,
+        RepoSesionMemoria, SteamSimulado, Vida, VigilanteSimulado,
     };
     use crate::casos_uso::{
         AplicarModo, ControlSesion, IniciarJuego, PuertosJuego, TiemposVigilancia,
@@ -191,6 +191,7 @@ mod tests {
                 lanzador: Arc::new(LanzadorSimulado::new(&[RepoJuegosMemoria::RUTA_DEMO])),
                 vigilante,
                 notificador: e.notificador.clone(),
+                steam: Arc::new(SteamSimulado::con_juegos()),
             },
             e.control.clone(),
             TiemposVigilancia {
@@ -206,6 +207,101 @@ mod tests {
         // La vigilancia queda cortada: su hilo vuelve enseguida (el juego
         // "sigue vivo" para siempre, nadie lo cierra).
         hilo.join().unwrap();
+
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "juego-detectado", "modo-restaurado"],
+            "sin juego-cerrado: el juego no se cierra"
+        );
+        assert_eq!(
+            e.notificador.eventos().last(),
+            Some(&Evento::modo_restaurado(Motivo::Atajo, ORIGINAL))
+        );
+        assert_eq!(e.repo.leer().unwrap(), None);
+        assert_eq!(e.pantalla.modo_actual(ID).unwrap(), ORIGINAL);
+        terminar(e);
+    }
+
+    /// Un `IniciarJuego` que comparte el entorno del atajo, con un juego que se
+    /// lanza con Steam (vigilancia por carpeta) y los `.exe` que devuelve el
+    /// `SteamSimulado`. Tiempos largos: la vigilancia no termina sola.
+    fn juego_de_steam(
+        e: &Entorno,
+        vigilante: Arc<VigilanteSimulado>,
+        exes: Vec<&str>,
+    ) -> IniciarJuego {
+        let mut juego = RepoJuegosMemoria::juego(
+            RepoJuegosMemoria::ID_STEAM,
+            "Juego de Steam",
+            RepoJuegosMemoria::RUTA_STEAM,
+        );
+        juego.argumentos = format!("-applaunch {}", RepoJuegosMemoria::APPID_STEAM);
+        IniciarJuego::new(
+            PuertosJuego {
+                pantalla: e.pantalla.clone(),
+                repo: e.repo.clone(),
+                juegos: Arc::new(RepoJuegosMemoria::new(vec![juego])),
+                lanzador: Arc::new(LanzadorSimulado::new(&[RepoJuegosMemoria::RUTA_STEAM])),
+                vigilante,
+                notificador: e.notificador.clone(),
+                steam: Arc::new(SteamSimulado::con_juegos().con_exes(exes)),
+            },
+            e.control.clone(),
+            TiemposVigilancia {
+                espera_maxima: Duration::from_secs(30),
+                intervalo: Duration::from_millis(1),
+                gracia: Duration::from_millis(1),
+            },
+        )
+    }
+
+    #[test]
+    fn con_juego_de_steam_esperando_el_atajo_restaura_y_corta_la_vigilancia() {
+        let e = entorno();
+        // Sin programar ningún proceso: la vigilancia por carpeta se queda
+        // esperando a que aparezca el juego.
+        let juego = juego_de_steam(&e, Arc::new(VigilanteSimulado::new()), vec!["Juego.exe"]);
+        let (_, hilo) = juego.ejecutar(RepoJuegosMemoria::ID_STEAM).unwrap();
+        assert!(
+            e.notificador.esperar(TOPE, |ev| ev.len() == 1),
+            "sesion-iniciada"
+        );
+
+        assert!(e.atajo.pulsar());
+        hilo.join().unwrap(); // la vigilancia, cortada, vuelve enseguida
+
+        assert_eq!(
+            e.notificador.nombres(),
+            vec!["sesion-iniciada", "modo-restaurado"],
+            "sin juego-detectado: el juego nunca apareció"
+        );
+        assert_eq!(
+            e.notificador.eventos().last(),
+            Some(&Evento::modo_restaurado(Motivo::Atajo, ORIGINAL))
+        );
+        assert_eq!(
+            e.repo.leer().unwrap(),
+            None,
+            "sesion.json queda igual que con el atajo por nombre"
+        );
+        assert_eq!(e.pantalla.modo_actual(ID).unwrap(), ORIGINAL);
+        terminar(e);
+    }
+
+    #[test]
+    fn con_juego_de_steam_detectado_el_atajo_restaura_y_corta_la_vigilancia() {
+        let e = entorno();
+        let vigilante = Arc::new(VigilanteSimulado::new());
+        vigilante.programar("Juego.exe", vec![Vida::new(100, 1, None)]);
+        let juego = juego_de_steam(&e, vigilante, vec!["Juego.exe"]);
+        let (_, hilo) = juego.ejecutar(RepoJuegosMemoria::ID_STEAM).unwrap();
+        assert!(
+            e.notificador.esperar(TOPE, |ev| ev.len() == 2),
+            "iniciada + detectado"
+        );
+
+        assert!(e.atajo.pulsar());
+        hilo.join().unwrap(); // el juego "sigue vivo": solo lo corta el atajo
 
         assert_eq!(
             e.notificador.nombres(),

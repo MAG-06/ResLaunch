@@ -70,6 +70,8 @@ export const CODIGOS = {
   EXE_NO_EXISTE: "EXE_NO_EXISTE",
   FALLO_ABRIR_JUEGO: "FALLO_ABRIR_JUEGO",
   PROCESO_NO_DETECTADO: "PROCESO_NO_DETECTADO",
+  /** No se pudo leer Steam, o el juego de Steam ya no está instalado. */
+  FALLO_STEAM: "FALLO_STEAM",
   /** Editar o borrar el juego de la sesión activa. */
   JUEGO_EN_USO: "JUEGO_EN_USO",
   /** La imagen elegida para la portada no es PNG, JPG ni WebP, o pesa más de 2 MB. */
@@ -121,6 +123,37 @@ export interface JuegoEntrada {
   argumentos: string;
   proceso_vigilar: string;
   perfil: Perfil;
+}
+
+// ---------- Steam ----------
+
+/** Un juego instalado de Steam. `appid` es el id de la app (solo dígitos). */
+export interface JuegoSteam {
+  appid: string;
+  nombre: string;
+}
+
+/**
+ * Respuesta de `listar_juegos_steam`. `sin_steam` (sin error) = no se encontró
+ * Steam; entonces `ruta_steam` es `null` y `juegos` está vacío. `ok` con
+ * `juegos` vacío = Steam está pero no hay juegos instalados.
+ */
+export interface BibliotecaSteam {
+  estado: "ok" | "sin_steam";
+  ruta_steam: string | null;
+  juegos: JuegoSteam[];
+}
+
+// ---------- Ventanas (DETECTAR) ----------
+
+/**
+ * Una ventana abierta, para ayudar a elegir el proceso a vigilar. El `titulo`
+ * puede traer datos personales: se muestra y se descarta, nunca se guarda ni
+ * se registra.
+ */
+export interface Ventana {
+  titulo: string;
+  proceso: string;
 }
 
 // ---------- Payloads de eventos ----------

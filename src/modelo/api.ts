@@ -7,6 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { normalizarError } from "./errores";
 import type {
+  BibliotecaSteam,
   EstadoAtajo,
   EstadoInicio,
   Juego,
@@ -19,6 +20,7 @@ import type {
   Monitor,
   Sesion,
   SesionIniciada,
+  Ventana,
 } from "./tipos";
 
 async function llamar<T>(comando: string, args?: Record<string, unknown>): Promise<T> {
@@ -130,6 +132,43 @@ export function quitarPortada(id: string): Promise<Juego> {
  */
 export function leerPortada(id: string): Promise<string | null> {
   return llamar<string | null>("leer_portada", { id });
+}
+
+// ---------- Steam ----------
+
+/**
+ * Juegos instalados de Steam. No falla con `sin_steam` (es un estado, no un
+ * error). Error: `FALLO_STEAM` si Steam está pero no se puede leer su biblioteca.
+ */
+export function listarJuegosSteam(): Promise<BibliotecaSteam> {
+  return llamar<BibliotecaSteam>("listar_juegos_steam");
+}
+
+/**
+ * La portada de un juego de Steam como `data:image/...;base64,…`, o `null` si
+ * no tiene una que sirva. Puede ser texto grande: pedir de a una.
+ * Error: `DATOS_INVALIDOS` si `appid` no son solo dígitos.
+ */
+export function leerPortadaSteam(appid: string): Promise<string | null> {
+  return llamar<string | null>("leer_portada_steam", { appid });
+}
+
+/**
+ * Copia la portada de Steam del juego y devuelve el juego actualizado. Se
+ * revisa primero el `appid`, después la imagen: errores `DATOS_INVALIDOS`
+ * (appid), `IMAGEN_INVALIDA`, `JUEGO_NO_EXISTE`, `FALLO_GUARDAR`.
+ */
+export function ponerPortadaSteam(id: string, appid: string): Promise<Juego> {
+  return llamar<Juego>("poner_portada_steam", { id, appid });
+}
+
+/**
+ * Ventanas abiertas (título y proceso), para DETECTAR el proceso a vigilar. No
+ * da errores: si algo sale mal, devuelve `[]`. Los títulos pueden traer datos
+ * personales; no se guardan ni se registran en ningún lado.
+ */
+export function listarVentanas(): Promise<Ventana[]> {
+  return llamar<Ventana[]>("listar_ventanas");
 }
 
 /** Aplica el perfil del juego, lo abre y empieza a vigilarlo. */

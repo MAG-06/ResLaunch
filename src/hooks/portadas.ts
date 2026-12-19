@@ -6,11 +6,13 @@
 // recorte que `object-fit: cover`; la original se descarta. Si el juego
 // cambia (`actualizado` o `portada`), lo guardado ya no vale y se vuelve a pedir.
 
-import { leerPortada } from "../modelo/api";
+import { leerPortada, leerPortadaSteam } from "../modelo/api";
 import type { Juego } from "../modelo/tipos";
 
 /** Cuántas portadas se guardan como máximo (se descarta la usada hace más tiempo). */
 const TOPE = 40;
+/** Igual, pero para las portadas de Steam (caché aparte, su propio tope). */
+const TOPE_STEAM = 60;
 
 /** Tamaño en pantalla de cada portada, en px CSS (ver `Portada.css`). */
 const CHICA = { ancho: 96, alto: 54 };
@@ -134,6 +136,58 @@ export function pedirPortada(juego: Juego): Promise<Miniaturas | null> {
     .catch(() => null)
     .then((mini) => {
       guardar(juego.id, clave, mini);
+      pendientes.delete(clave);
+      return mini;
+    });
+  fila = pedido;
+  pendientes.set(clave, pedido);
+  return pedido;
+}
+
+// ---------- Portadas de Steam ----------
+//
+// Caché propia (por `appid`, su propio tope), para no tocar la de los juegos.
+// La cola de a una (`fila`) sí es la misma: las portadas de Steam y las de los
+// juegos no se piden todas juntas.
+
+/** Por `appid` de Steam. Igual que `guardadas`, pero su propio tope. */
+const guardadasSteam = new Map<string, Guardada>();
+
+function guardarSteam(appid: string, mini: Miniaturas | null) {
+  guardadasSteam.delete(appid);
+  guardadasSteam.set(appid, { clave: appid, mini });
+  while (guardadasSteam.size > TOPE_STEAM) {
+    const masVieja = guardadasSteam.keys().next().value;
+    if (masVieja === undefined) break;
+    guardadasSteam.delete(masVieja);
+  }
+}
+
+/** Las miniaturas de un `appid` si ya se conocen (igual que `portadaConocida`). */
+export function portadaSteamConocida(appid: string): Miniaturas | null | undefined {
+  const g = guardadasSteam.get(appid);
+  if (!g) return undefined;
+  // Se usó: pasa al final (la más reciente).
+  guardadasSteam.delete(appid);
+  guardadasSteam.set(appid, g);
+  return g.mini;
+}
+
+/** Pide la portada de Steam (en la misma fila, de a una). Nunca rechaza. */
+export function pedirPortadaSteam(appid: string): Promise<Miniaturas | null> {
+  const conocida = portadaSteamConocida(appid);
+  if (conocida !== undefined) return Promise.resolve(conocida);
+
+  const clave = `steam:${appid}`;
+  const enCurso = pendientes.get(clave);
+  if (enCurso) return enCurso;
+
+  const pedido = fila
+    .then(() => leerPortadaSteam(appid))
+    .then((url) => (url === null ? null : hacerMiniaturas(url)))
+    .catch(() => null)
+    .then((mini) => {
+      guardarSteam(appid, mini);
       pendientes.delete(clave);
       return mini;
     });

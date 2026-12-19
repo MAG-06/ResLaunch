@@ -8,6 +8,7 @@ pub mod iniciar_juego;
 pub mod inicio;
 pub mod recuperar_sesion;
 pub mod restaurar;
+pub mod steam;
 pub mod terminar_sesion;
 
 use std::collections::BTreeSet;
@@ -23,6 +24,7 @@ pub use iniciar_juego::{IniciarJuego, PuertosJuego, TiemposVigilancia};
 pub use inicio::GestionarInicio;
 pub use recuperar_sesion::RecuperarSesion;
 pub use restaurar::{Origen, Restaurar};
+pub use steam::ConsultasSteam;
 pub use terminar_sesion::{Fin, TerminarSesion};
 
 use crate::dominio::{

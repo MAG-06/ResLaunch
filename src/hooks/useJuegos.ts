@@ -13,6 +13,7 @@ import {
   guardarJuego,
   listarJuegos,
   ponerPortada as ponerPortadaApi,
+  ponerPortadaSteam as ponerPortadaSteamApi,
   quitarPortada as quitarPortadaApi,
 } from "../modelo/api";
 import { normalizarError } from "../modelo/errores";
@@ -30,6 +31,8 @@ export interface EstadoJuegos {
   borrar: (id: string) => Promise<Resultado<null>>;
   /** Pone la imagen `ruta` como portada. Devuelve el juego actualizado. */
   ponerPortada: (id: string, ruta: string) => Promise<Resultado<Juego>>;
+  /** Pone la portada de Steam (`appid`) del juego. Devuelve el juego actualizado. */
+  ponerPortadaSteam: (id: string, appid: string) => Promise<Resultado<Juego>>;
   /** Quita la portada. Devuelve el juego actualizado. */
   quitarPortada: (id: string) => Promise<Resultado<Juego>>;
 }
@@ -109,12 +112,26 @@ export function useJuegos(): EstadoJuegos {
     [conRecarga],
   );
 
+  const ponerPortadaSteam = useCallback(
+    (id: string, appid: string) => conRecarga(() => ponerPortadaSteamApi(id, appid)),
+    [conRecarga],
+  );
+
   const quitarPortada = useCallback(
     (id: string) => conRecarga(() => quitarPortadaApi(id)),
     [conRecarga],
   );
 
-  return { juegos, cargando, error, guardar, borrar, ponerPortada, quitarPortada };
+  return {
+    juegos,
+    cargando,
+    error,
+    guardar,
+    borrar,
+    ponerPortada,
+    ponerPortadaSteam,
+    quitarPortada,
+  };
 }
 
 export interface EstadoDialogo {

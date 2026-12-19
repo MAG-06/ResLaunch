@@ -11,6 +11,8 @@ mod lanzador;
 mod pantalla;
 mod paquete;
 mod selector_archivos;
+mod steam;
+mod ventanas;
 mod vigilante;
 
 pub use activacion::activacion_oculta;
@@ -22,6 +24,8 @@ pub use lanzador::LanzadorWindows;
 pub use pantalla::PantallaWindows;
 pub use paquete::{carpeta_datos, hay_paquete};
 pub use selector_archivos::SelectorArchivosWindows;
+pub use steam::SteamWindows;
+pub use ventanas::VentanasWindows;
 pub use vigilante::VigilanteWindows;
 
 /// Texto → UTF-16 terminado en 0.

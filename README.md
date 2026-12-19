@@ -9,10 +9,12 @@ Aplicación de escritorio para Windows (Tauri 2 + React) que cambia la resoluci�
 - Lista los monitores ("Pantalla 1" es siempre el principal) y sus modos. Si Windows da el nombre del monitor (el que viene en su EDID, p. ej. "AOC 24G2"), también se ve el modelo. Muchas pantallas de laptop y monitores genéricos no lo traen y salen sin modelo.
 - Aplica un modo y lo restaura. Antes de cambiar nada guarda el modo original en `sesion.json`.
 - **JUGAR:** aplica el perfil del juego, abre el exe (o su launcher, por ejemplo Steam) y vigila el proceso. Cuando el juego se cierra, restaura la pantalla sola. Si el juego no aparece en 120 s, también restaura.
+- **Juegos de Steam sin escribir el proceso:** si el programa es `steam.exe` con `-applaunch <id>` y dejas el proceso a vigilar vacío, ResLaunch encuentra solo el juego mirando los `.exe` de su carpeta instalada, aunque el launcher se cierre al arrancar. Así no hace falta saber el nombre del `.exe` del juego.
 - **DETENER:** restaura la pantalla sin cerrar el juego.
 - Al arrancar, si quedó una sesión vieja (la app se cerró o la mataron), la limpia o restaura.
 - Si el monitor de la sesión ya no existe (cambió el driver o se desconectó), restaura en el principal.
 - **Biblioteca de juegos:** agregar, editar y borrar juegos desde la app (con el diálogo de Windows para elegir el `.exe`). Se guardan en `games.json` (ver más abajo).
+- **Agregar fácil (NOOB) o completo (PRO):** el editor tiene un interruptor **NOOB / PRO**. En NOOB se elige el juego de la lista de Steam (con su portada) o con **BUSCAR .EXE**, y la pantalla se deja en **ESTIRADA 4:3** o **NORMAL**, sin escribir rutas, argumentos ni procesos. En PRO están todos los campos, más **DETECTAR** para elegir el proceso a vigilar de entre las ventanas abiertas. El interruptor solo cambia qué se ve: los dos editan el mismo juego y la app recuerda cuál usaste la última vez.
 - No se puede editar ni borrar el juego que se está jugando (`JUEGO_EN_USO`).
 - **PROBAR PERFIL** desde el editor: aplica el modo elegido para verlo antes de jugar; se vuelve atrás con **RESTAURAR**.
 - Barra de sesión debajo del encabezado (en el editor solo aparece si tiene algo que decir), con confirmaciones para no dejar el juego "cortado".
@@ -23,7 +25,7 @@ Aplicación de escritorio para Windows (Tauri 2 + React) que cambia la resoluci�
 - Ícono propio de la app (ventana, `.exe` y bandeja).
 - Aspecto tipo terminal, rojo sobre negro, con la letra JetBrains Mono incluida en la app (solo los caracteres latinos; lo demás sale de Cascadia Mono o Consolas). De fondo, en todas las pantallas, cae una lluvia de caracteres que se puede apagar.
 
-Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `estado_atajo`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `elegir_imagen`, `poner_portada`, `quitar_portada`, `leer_portada`, `jugar`, `detener`, `estado_inicio`, `poner_inicio` y `salir`.
+Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `estado_atajo`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `elegir_imagen`, `poner_portada`, `quitar_portada`, `leer_portada`, `listar_juegos_steam`, `leer_portada_steam`, `poner_portada_steam`, `listar_ventanas`, `jugar`, `detener`, `estado_inicio`, `poner_inicio` y `salir`.
 Eventos: `sesion-iniciada`, `juego-detectado`, `juego-cerrado`, `modo-restaurado`, `error` y `salir-solicitado`.
 
 ## Requisitos
@@ -45,8 +47,10 @@ Todo es falso y en memoria: pantalla, sesión, juegos, procesos y los diálogos 
 
 - Hay dos monitores falsos: "Pantalla 1" (principal, 1920x1080 @ 60 Hz con 1440x1080 disponible, modelo "Monitor Simulado 24") y "Pantalla 2" (1280x1024 @ 60 Hz, sin modelo).
 - El atajo de emergencia es falso: no se registra en Windows (`estado_atajo` dice que sí, pero no hay forma de pulsarlo). El ícono de la bandeja sí aparece.
-- Trae dos juegos de ejemplo: "Juego de prueba", que "aparece" a los ~4 s y "se cierra" solo a los ~20 s (la pantalla vuelve unos 2 s después), y "Juego sin exe", que da `EXE_NO_EXISTE` al jugar o al guardar.
-- **BUSCAR…** devuelve siempre `C:\Juegos\Demo\demo.exe` (la ruta del "Juego de prueba").
+- Trae tres juegos de ejemplo: "Juego de prueba", que "aparece" a los ~4 s y "se cierra" solo a los ~20 s (la pantalla vuelve unos 2 s después); "Juego sin exe", que da `EXE_NO_EXISTE` al jugar o al guardar; y "Juego de Steam (demo)", que simula un lanzamiento con Steam sin proceso a vigilar y recorre el mismo flujo (esperando → detectado → cerrado → restaurado).
+- **BUSCAR…** / **BUSCAR .EXE** devuelve siempre `C:\Juegos\Demo\demo.exe` (la ruta del "Juego de prueba").
+- **Lista de Steam (NOOB):** trae tres juegos de ejemplo (Portal y Half-Life 2 con portada, Baldur's Gate 3 sin portada). La variable `RESLAUNCH_SIM_STEAM` cambia el estado sin recompilar: `sin_steam` (no se encontró Steam), `vacio` (Steam sin juegos) y `fallo` (`FALLO_STEAM` con **REINTENTAR**). Sin la variable, los tres juegos.
+- **DETECTAR (PRO):** muestra siempre tres ventanas de ejemplo (Bloc de notas · `notepad.exe`, Calculadora · `ApplicationFrameHost.exe`, Juego de prueba · `demo.exe`).
 - Elegir una imagen de portada devuelve siempre `C:\Imagenes\portada-demo.png`, un PNG de 1×1 que existe solo en memoria. Cualquier otra ruta da `IMAGEN_INVALIDA`.
 - Los juegos que se crean o editan, y sus portadas, se pierden al cerrar la app.
 
@@ -103,7 +107,7 @@ Se crea vacío la primera vez que la app lo necesita. La app lo escribe al crear
 
 - **`ruta_exe`**: el exe que se abre. Puede ser el juego o un launcher (en el ejemplo, Steam). En JSON, cada `\` se escribe `\\`.
 - **`argumentos`**: la línea de comandos, tal cual. `steam.exe -applaunch <id de la app>` abre un juego de Steam.
-- **`proceso_vigilar`**: el proceso real del juego, que es el que se vigila (por ejemplo, `Brawlhalla.exe` y no `steam.exe`). Si está vacío, se usa el nombre del archivo de `ruta_exe`. No importan las mayúsculas.
+- **`proceso_vigilar`**: el proceso real del juego, que es el que se vigila (por ejemplo, `Brawlhalla.exe` y no `steam.exe`). No importan las mayúsculas. Si está vacío hay dos casos: con un juego de Steam (`steam.exe` y `-applaunch <id>` en los argumentos), ResLaunch mira los `.exe` de la carpeta instalada del juego y detecta solo cuál es el juego; en cualquier otro caso se vigila el propio `ruta_exe` por su nombre de archivo.
 - **`portada`**: la pone la app (`"portadas/<id>.png"`, `.jpg` o `.webp`, relativa a la carpeta de la app) o `null`. Al guardar un juego desde el editor se conserva la que tenía. Una ruta absoluta o con `..` escrita a mano cuenta como "sin portada".
 - **`perfil`**: el modo que se aplica al jugar. Conviene `"monitor_id": "principal"`: el `DeviceName` (`\\.\DISPLAY1`) puede cambiar al reinstalar el driver de video.
 - Pueden faltar `argumentos`, `proceso_vigilar`, `portada`, `creado` y `actualizado`. `creado` y `actualizado` los pone la app (ISO 8601 UTC), y el `id` de un juego nuevo es un UUID.
@@ -211,30 +215,37 @@ El ícono de ResLaunch está siempre en la bandeja (junto al reloj; puede estar 
 
 ### Agregar un juego
 
-1. **+ AGREGAR** (o **+ AGREGAR JUEGO** con la biblioteca vacía).
-2. **Nombre**: como quieras que aparezca.
-3. **Programa**: escribe la ruta o usa **BUSCAR…**. Puede ser el juego o un launcher (p. ej. `steam.exe`).
-4. **Argumentos** (opcional): la línea de comandos del programa.
-5. **Proceso a vigilar** (opcional): el `.exe` real del juego. Hace falta cuando el programa es un launcher; si queda vacío, se vigila el propio programa.
-6. **Monitor**: `\\.\DISPLAY1 · Principal (modelo)` (lo normal) o `\\.\DISPLAYn · Secundario (modelo)`; sin el paréntesis si Windows no da el modelo. Debajo se ve el modo actual. Si el perfil apunta a un monitor que no está conectado, aparece como "No conectado" y se conserva.
-7. **Modo**: viene preseleccionado **1440x1080** con el Hz actual del monitor si existe y, si no, con el Hz más alto. Si el monitor no ofrece 1440x1080, avisa que hay que crearla como resolución personalizada en el panel de tu tarjeta gráfica (AMD Software, Panel de control de NVIDIA…).
-8. **PROBAR PERFIL** (opcional): aplica el modo ahora para verlo. Cuando termines, dale **RESTAURAR** en la barra.
-9. **Portada** (opcional): **CAMBIAR** para elegir la imagen (ver [Portadas](#portadas)).
-10. **GUARDAR**. Si el programa no existe, el error aparece junto al campo.
+**+ AGREGAR** (o **+ AGREGAR JUEGO** con la biblioteca vacía) abre el editor. Arriba, el interruptor **NOOB / PRO** elige qué tan completo es. La **Portada** (opcional, **CAMBIAR** para elegir la imagen, ver [Portadas](#portadas)) y el **Nombre** están en los dos. **GUARDAR** guarda; **CANCELAR** sale directo si no cambiaste nada y, si hay cambios, pregunta antes.
 
-Ejemplo con un juego de Steam (Brawlhalla):
+#### NOOB (lo fácil)
+
+1. **Juego**: elígelo de la lista de tu biblioteca de **Steam** (con buscador y portada) o con **BUSCAR .EXE** si no está en Steam o no tienes Steam. Con un juego de Steam, el nombre se completa solo y no hay que escribir rutas ni procesos.
+2. **Pantalla**: **ESTIRADA 4:3** (la resolución 4:3 con el mismo alto que tu pantalla, p. ej. 1440x1080 en una de 1080, o 1600x1200 en una de 1200) o **NORMAL** (deja tu resolución actual, sin estirar). Si tu pantalla no ofrece esa resolución 4:3, ESTIRADA avisa que hay que crearla como resolución personalizada en el panel de tu tarjeta gráfica (AMD Software, Panel de control de NVIDIA…).
+3. Si tienes más de un monitor, aparece el selector de **Monitor**.
+
+#### PRO (todo a mano)
+
+1. **Programa**: escribe la ruta o usa **BUSCAR…**. Puede ser el juego o un launcher (p. ej. `steam.exe`).
+2. **Argumentos** (opcional): la línea de comandos del programa.
+3. **Proceso a vigilar** (opcional): el `.exe` real del juego. Debajo, una ayuda según el programa: con un juego de Steam puedes dejarlo vacío (ResLaunch lo detecta solo por la carpeta del juego); con otro launcher conocido conviene el `.exe` del juego o **DETECTAR**; con un exe normal, vacío = se vigila ese exe. **DETECTAR** abre la lista de ventanas abiertas (proceso y título) para elegir una con un clic; con eso solo se completa el proceso.
+4. **Monitor**: `\\.\DISPLAY1 · Principal (modelo)` (lo normal) o `\\.\DISPLAYn · Secundario (modelo)`; sin el paréntesis si Windows no da el modelo. Debajo se ve el modo actual. Si el perfil apunta a un monitor que no está conectado, aparece como "No conectado" y se conserva.
+5. **Modo**: viene preseleccionado el mismo que en NOOB (**ESTIRADA 4:3** de tu pantalla —p. ej. 1440x1080— o, si no existe, el modo actual), pero puedes elegir cualquier otro de la lista. Si una resolución no aparece, hay que crearla como resolución personalizada en el panel de tu tarjeta gráfica.
+
+En los dos, **PROBAR PERFIL** (opcional) aplica el modo ahora para verlo; cuando termines, dale **RESTAURAR** en la barra. Si el programa no existe, el error aparece al **GUARDAR**, junto al campo.
+
+> **Riot (Valorant, LoL):** si el programa es el cliente de Riot (`RiotClientServices.exe`), ResLaunch avisa que hay que darle JUGAR dentro del cliente de Riot en los primeros 120 s, o la pantalla se restaura sola.
+
+Ejemplo en PRO con un juego de Steam (Brawlhalla) —en NOOB alcanza con elegirlo de la lista:
 
 | Campo | Valor |
 |---|---|
 | Programa | `C:\Program Files (x86)\Steam\steam.exe` |
 | Argumentos | `-applaunch 291550` |
-| Proceso a vigilar | `Brawlhalla.exe` |
+| Proceso a vigilar | `Brawlhalla.exe` (o vacío) |
 | Monitor | `\\.\DISPLAY1 · Principal` |
 | Modo | 1440x1080 @ 144Hz |
 
-El número de `-applaunch` es el id de la app en Steam (sale en la URL de su página en la tienda).
-
-**CANCELAR** sale directo si no cambiaste nada; si hay cambios, pregunta antes.
+El número de `-applaunch` es el id de la app en Steam (sale en la URL de su página en la tienda). Al ser un juego de Steam, el proceso a vigilar puede quedar vacío: ResLaunch lo detecta solo por la carpeta del juego.
 
 ## Iniciar con Windows
 

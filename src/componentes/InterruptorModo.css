@@ -1,0 +1,45 @@
+.interruptor-modo {
+  display: flex;
+  align-items: center;
+  gap: var(--e-md);
+}
+
+/* Control segmentado NOOB | PRO (anula el botón por defecto). */
+.interruptor {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--borde-control);
+  border-radius: var(--radio-sm);
+  background-color: var(--fondo);
+}
+
+.interruptor-op {
+  padding: var(--e-xs) var(--e-md);
+  border-radius: var(--radio-sm);
+  font: var(--tipo-etiqueta);
+  letter-spacing: var(--espaciado-etiqueta);
+  color: var(--texto-apagado);
+  transition:
+    color var(--t-estado),
+    background-color var(--t-estado);
+}
+
+.interruptor-op.activa {
+  color: var(--en-acento);
+  background-color: var(--acento);
+}
+
+.interruptor:hover:enabled {
+  border-color: var(--acento);
+  color: var(--texto-apagado);
+}
+
+.interruptor:disabled {
+  border-color: var(--borde-sutil);
+}
+
+.interruptor:disabled .interruptor-op.activa {
+  color: var(--texto-apagado);
+  background-color: var(--borde-sutil);
+}
