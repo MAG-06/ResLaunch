@@ -100,19 +100,14 @@ fn actualizar_item<R: Runtime>(item: &MenuItem<R>, app: &AppHandle<R>) {
     }
 }
 
-/// Mostrar: desminimizar, mostrar y enfocar la ventana principal.
+/// Mostrar: crea la ventana si no hay (en la bandeja no existe) o la muestra y
+/// enfoca si ya está. El control encola y vuelve enseguida.
 pub fn mostrar_ventana<R: Runtime>(app: &AppHandle<R>) {
-    let Some(ventana) = app.get_webview_window("main") else {
-        registrar!("[bandeja] no está la ventana main");
+    let Some(estado) = app.try_state::<Estado>() else {
+        registrar!("[bandeja] sin estado: no se puede mostrar la ventana");
         return;
     };
-    let resultado = ventana
-        .unminimize()
-        .and_then(|()| ventana.show())
-        .and_then(|()| ventana.set_focus());
-    if let Err(error) = resultado {
-        registrar!("[bandeja] no se pudo mostrar la ventana: {error}");
-    }
+    estado.control().crear_o_mostrar();
 }
 
 /// "Detener" / "Restaurar pantalla", fuera del hilo de la ventana.

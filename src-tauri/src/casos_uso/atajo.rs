@@ -91,8 +91,9 @@ mod tests {
 
     use super::*;
     use crate::adaptadores::simulado::{
-        AtajoSimulado, LanzadorSimulado, NotificadorMemoria, PantallaSimulada, RepoJuegosMemoria,
-        RepoSesionMemoria, SteamSimulado, Vida, VigilanteSimulado,
+        AtajoSimulado, ControlVentanaSimulado, LanzadorSimulado, NotificadorMemoria,
+        PantallaSimulada, RepoJuegosMemoria, RepoSesionMemoria, SteamSimulado, Vida,
+        VigilanteSimulado,
     };
     use crate::casos_uso::{
         AplicarModo, ControlSesion, IniciarJuego, PuertosJuego, TiemposVigilancia,
@@ -124,6 +125,7 @@ mod tests {
             repo.clone(),
             notificador.clone(),
             control.clone(),
+            Arc::new(ControlVentanaSimulado::new()),
         ));
         let (aviso, avisos) = mpsc::sync_channel(1);
         let atajo = AtajoSimulado::new(true);
@@ -192,6 +194,7 @@ mod tests {
                 vigilante,
                 notificador: e.notificador.clone(),
                 steam: Arc::new(SteamSimulado::con_juegos()),
+                control_ventana: Arc::new(ControlVentanaSimulado::new()),
             },
             e.control.clone(),
             TiemposVigilancia {
@@ -245,6 +248,7 @@ mod tests {
                 vigilante,
                 notificador: e.notificador.clone(),
                 steam: Arc::new(SteamSimulado::con_juegos().con_exes(exes)),
+                control_ventana: Arc::new(ControlVentanaSimulado::new()),
             },
             e.control.clone(),
             TiemposVigilancia {

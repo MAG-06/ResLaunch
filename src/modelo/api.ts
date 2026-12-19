@@ -7,6 +7,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import { normalizarError } from "./errores";
 import type {
+  Avisos,
   BibliotecaSteam,
   EstadoAtajo,
   EstadoInicio,
@@ -51,6 +52,16 @@ export function restaurar(): Promise<Sesion> {
 
 export function estadoSesion(): Promise<Sesion> {
   return llamar<Sesion>("estado_sesion");
+}
+
+/**
+ * Avisos que se guardaron mientras no había ventana (última restauración,
+ * último error y si quedó un "Salir" pendiente). React los pide al montar,
+ * después de suscribirse a los eventos. Entrega una sola vez y, desde esta
+ * llamada, Rust considera que React escucha. Nunca da error de negocio.
+ */
+export function tomarAvisos(): Promise<Avisos> {
+  return llamar<Avisos>("tomar_avisos");
 }
 
 /** ¿Está activo el atajo de emergencia? (no da errores). */

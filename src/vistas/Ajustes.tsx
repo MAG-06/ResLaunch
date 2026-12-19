@@ -59,7 +59,7 @@ export function Ajustes({ onVolver }: Props) {
                 onClick={inicio.alternar}
               >
                 <span className="switch-perilla" aria-hidden="true" />
-                <span className="switch-texto">{encendido ? "ON" : "OFF"}</span>
+                <span>{encendido ? "ON" : "OFF"}</span>
               </button>
             )}
           </div>

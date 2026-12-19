@@ -64,6 +64,10 @@ export type Accion =
   | { tipo: "juego-detectado"; juegoId: string }
   | { tipo: "juego-cerrado"; juegoId: string }
   | { tipo: "modo-restaurado"; motivo: string }
+  // Restauración guardada en el buzón (tomar_avisos): trae `deJuego` ya
+  // resuelto por Rust, porque al montar la sesión ya está restaurada y no se
+  // puede deducir del estado.
+  | { tipo: "restauracion-aviso"; restauracion: Restauracion }
   | { tipo: "error-evento"; error: ErrorApp; enCurso: boolean };
 
 export const INICIAL: EstadoReducer = {
@@ -242,6 +246,17 @@ export function reducir(s: EstadoReducer, a: Accion): EstadoReducer {
         error: a.error,
         // Si hay una acción en curso, su resultado decide el estado.
         estado: a.enCurso ? s.estado : "error",
+        marcaPantalla: s.marcaPantalla + 1,
+      };
+
+    // Igual que `modo-restaurado` pero con `deJuego` ya resuelto (no se calcula
+    // del estado). No toca `estado`: si ya había un error guardado junto con la
+    // restauración, se conserva.
+    case "restauracion-aviso":
+      return {
+        ...s,
+        juego: null,
+        ultimaRestauracion: a.restauracion,
         marcaPantalla: s.marcaPantalla + 1,
       };
   }

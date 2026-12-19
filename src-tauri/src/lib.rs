@@ -13,19 +13,21 @@ pub mod casos_uso;
 mod comandos;
 pub mod dominio;
 pub mod puertos;
+pub mod ventana;
 
 use std::error::Error;
 use std::sync::Arc;
 
 use tauri::{Manager, RunEvent, WindowEvent};
 
-use adaptadores::tauri::{NotificadorTauri, bandeja};
-use casos_uso::{PuertosJuego, TiemposVigilancia};
+use adaptadores::tauri::{NotificadorTauri, VentanaTauri, bandeja};
+use casos_uso::{Buzon, NotificadorBuzon, PuertosJuego, TiemposVigilancia};
 use comandos::Estado;
 use puertos::{
-    Atajo, Inicio, Lanzador, Pantalla, RepoJuegos, RepoPortadas, RepoSesion, SelectorArchivos,
-    Steam, Ventanas, Vigilante,
+    Atajo, ControlVentana, Inicio, Lanzador, Pantalla, RepoJuegos, RepoPortadas, RepoSesion,
+    SelectorArchivos, Steam, Ventanas, Vigilante,
 };
+use ventana::debe_prevenir_salida;
 
 #[cfg(all(not(windows), not(feature = "simulado")))]
 compile_error!("ResLaunch solo funciona en Windows. En otro sistema usa `--features simulado`.");
@@ -55,7 +57,11 @@ struct Adaptadores {
 /// Hay dos monitores: "Pantalla 1" (`\\.\DISPLAY1`, con modelo) y
 /// "Pantalla 2" (`\\.\DISPLAY2`, 1280x1024, sin modelo).
 #[cfg(feature = "simulado")]
-fn crear_adaptadores(_app: &tauri::App, _empaquetada: bool) -> Result<Adaptadores, Box<dyn Error>> {
+fn crear_adaptadores(
+    _app: &tauri::App,
+    _empaquetada: bool,
+    _control: Arc<dyn ControlVentana + Send + Sync>,
+) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::simulado::{
         AtajoSimulado, InicioSimulado, LanzadorSimulado, ModoSteamSimulado, PantallaSimulada,
         RUTA_STEAM_SIMULADO, RepoJuegosMemoria, RepoPortadasMemoria, RepoSesionMemoria,
@@ -109,7 +115,11 @@ fn crear_adaptadores(_app: &tauri::App, _empaquetada: bool) -> Result<Adaptadore
 /// `portadas\`. Normal: `%APPDATA%\com.reslaunch.app\` (como siempre).
 /// Empaquetada: `LocalState` del paquete, con copia inicial la 1.ª vez.
 #[cfg(all(windows, not(feature = "simulado")))]
-fn crear_adaptadores(app: &tauri::App, empaquetada: bool) -> Result<Adaptadores, Box<dyn Error>> {
+fn crear_adaptadores(
+    app: &tauri::App,
+    empaquetada: bool,
+    control: Arc<dyn ControlVentana + Send + Sync>,
+) -> Result<Adaptadores, Box<dyn Error>> {
     use adaptadores::json::{RepoJuegosJson, RepoPortadasDisco, RepoSesionJson};
     use adaptadores::windows::{
         AtajoWindows, InicioStartup, InicioWindows, LanzadorWindows, PantallaWindows,
@@ -146,7 +156,9 @@ fn crear_adaptadores(app: &tauri::App, empaquetada: bool) -> Result<Adaptadores,
         juegos: Arc::new(RepoJuegosJson::new(carpeta.join("games.json"))),
         lanzador: Arc::new(LanzadorWindows::new()),
         vigilante: Arc::new(VigilanteWindows::new()),
-        selector: Arc::new(SelectorArchivosWindows::new(hwnd_principal(app))),
+        // El diálogo pide el HWND de la ventana de ahora a `control` (la
+        // ventana se recrea, así que el HWND cambia).
+        selector: Arc::new(SelectorArchivosWindows::new(control)),
         portadas: Arc::new(RepoPortadasDisco::new(carpeta)),
         atajo: Arc::new(AtajoWindows::new()),
         inicio,
@@ -167,26 +179,6 @@ fn registrar_copia(copia: &adaptadores::windows::copia_inicial::Copia) {
             registrar!("[copia] el games.json de origen no es válido: no se copia")
         }
         Copia::FalloGames => registrar!("[copia] no se pudo escribir games.json en el paquete"),
-    }
-}
-
-/// `HWND` de la ventana `main` como número, para que el diálogo de elegir
-/// exe sea modal sobre ella. Si no se puede, `None`: el diálogo se abre sin
-/// dueño.
-#[cfg(all(windows, not(feature = "simulado")))]
-fn hwnd_principal(app: &tauri::App) -> Option<isize> {
-    let Some(ventana) = app.get_webview_window("main") else {
-        registrar!("[reslaunch] no está la ventana main: el diálogo se abre sin dueño");
-        return None;
-    };
-    match ventana.hwnd() {
-        Ok(hwnd) => Some(hwnd.0 as isize),
-        Err(error) => {
-            registrar!(
-                "[reslaunch] no se pudo obtener el HWND ({error}): el diálogo se abre sin dueño"
-            );
-            None
-        }
     }
 }
 
@@ -225,58 +217,103 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .setup(move |app| {
-            let a = crear_adaptadores(app, empaquetada)?;
-            // Los eventos van a Tauri también en simulado.
+            // El buzón y el control de la ventana primero: no dependen de los
+            // adaptadores, y el selector de archivos necesita el control para
+            // pedir el HWND de la ventana de ahora.
+            let buzon = Arc::new(Buzon::new());
+            let config_main = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|c| c.label == "main")
+                .cloned();
+            if config_main.is_none() {
+                registrar!("[reslaunch] no está la config de la ventana main en tauri.conf.json");
+            }
+            let control: Arc<dyn ControlVentana + Send + Sync> = Arc::new(VentanaTauri::iniciar(
+                app.handle().clone(),
+                buzon.clone(),
+                config_main,
+            ));
+
+            let a = crear_adaptadores(app, empaquetada, control.clone())?;
+            // Los eventos van a Tauri y, mientras React no escucha, al buzón.
+            let notificador = Arc::new(NotificadorBuzon::new(
+                Arc::new(NotificadorTauri::new(app.handle().clone())),
+                buzon.clone(),
+            ));
             let puertos = PuertosJuego {
                 pantalla: a.pantalla,
                 repo: a.repo,
                 juegos: a.juegos,
                 lanzador: a.lanzador,
                 vigilante: a.vigilante,
-                notificador: Arc::new(NotificadorTauri::new(app.handle().clone())),
+                notificador,
                 steam: a.steam.clone(),
+                control_ventana: control.clone(),
             };
             let estado = Estado::new(
                 puertos,
                 a.selector,
                 a.portadas,
                 a.inicio,
-                a.steam,
                 a.ventanas,
+                buzon,
                 TiemposVigilancia::default(),
             );
             // Síncrono: cuando React lea `estado_sesion`, la sesión vieja ya
-            // se limpió. Sus eventos pueden perderse (React aún no escucha).
+            // se limpió. React aún no escucha sus eventos: el buzón los guarda
+            // para `tomar_avisos`.
             estado.recuperar_al_arrancar();
             // Atajo de emergencia en su propio hilo. Si la combinación está
             // ocupada, la app sigue sin atajo.
             estado.iniciar_atajo(a.atajo);
             app.manage(estado);
-            // Ícono en la bandeja, siempre. Si falla, la app sigue sin él.
+            // Ícono en la bandeja, siempre. Si falla, la app sigue sin él. El
+            // control lo necesita: sin bandeja, la ventana no se destruye nunca.
             let bandeja_ok = bandeja::crear(app);
-            // La ventana nace oculta (`"visible": false`). Se muestra aquí, tras
-            // recuperar la sesión, salvo que el arranque sea oculto (`--minimized`
-            // o tarea de inicio) y la bandeja esté (si no, se muestra para no
-            // dejar sin UI).
+            control.marcar_bandeja(bandeja_ok);
+            // La ventana nace con `"create": false`: la crea el control aquí,
+            // tras recuperar la sesión, salvo que el arranque sea oculto
+            // (`--minimized` o tarea de inicio) y la bandeja esté (si no, se
+            // crea igual para no dejar al usuario sin UI).
             if arranque::mostrar_al_arrancar(oculto, bandeja_ok) {
-                bandeja::mostrar_ventana(app.handle());
+                control.crear_al_arrancar();
             }
             Ok(())
         })
-        // La X durante una sesión de juego oculta la ventana (la app sigue en
-        // la bandeja, con el atajo y la vigilancia). Sin sesión de juego
-        // (también con "Aplicar" o datos dañados) cierra normal.
+        // La X durante una sesión de juego destruye la ventana y su WebView (la
+        // app sigue en la bandeja, con el atajo y la vigilancia). Sin bandeja se
+        // mantiene la ventana. Sin sesión de juego (también con "Aplicar" o
+        // datos dañados) cierra la app de verdad. El foco maneja el ocultado
+        // automático al detectar el juego.
         .on_window_event(|ventana, evento| {
-            if let WindowEvent::CloseRequested { api, .. } = evento
-                && ventana.label() == "main"
-                && let Some(estado) = ventana.try_state::<Estado>()
-                && estado.tipo_sesion().ocultar_al_cerrar()
-            {
-                api.prevent_close();
-                registrar!("[ventana] X durante un juego: se oculta en la bandeja");
-                if let Err(error) = ventana.hide() {
-                    registrar!("[ventana] no se pudo ocultar: {error}");
+            if ventana.label() != "main" {
+                return;
+            }
+            let Some(estado) = ventana.try_state::<Estado>() else {
+                return;
+            };
+            match evento {
+                WindowEvent::CloseRequested { api, .. } => {
+                    // La decisión la toma la máquina de la ventana: con sesión
+                    // de juego y bandeja, a la bandeja; con sesión de juego y
+                    // sin bandeja, se mantiene la ventana; sin sesión de juego,
+                    // cerrar la app. Siempre `prevent_close`: la salida real va
+                    // por `exit(0)`, que vuelve como ExitRequested con
+                    // `code: Some(0)` (ahí sí se deja salir).
+                    api.prevent_close();
+                    let es_juego = estado.tipo_sesion().ocultar_al_cerrar();
+                    if estado.control().cerrar(es_juego) {
+                        ventana.app_handle().exit(0);
+                    }
                 }
+                WindowEvent::Focused(tiene) => {
+                    let es_juego = estado.tipo_sesion().ocultar_al_cerrar();
+                    estado.control().foco(*tiene, es_juego);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -302,18 +339,28 @@ pub fn run() {
             comandos::detener,
             comandos::estado_inicio,
             comandos::poner_inicio,
+            comandos::tomar_avisos,
             comandos::salir,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
 
-    // La ventana ya existe: el hilo que espera avisos de otras copias puede
-    // mostrarla. En `--minimized` también, por si llega una 2.ª copia después.
+    // El estado de la app ya está listo: el hilo que espera avisos de otras
+    // copias puede pedir la ventana (se crea si no hay, o se muestra). Con
+    // `--minimized` también, por si llega una 2.ª copia después.
     #[cfg(windows)]
     instancia.escuchar(app.handle().clone());
 
-    app.run(move |app, evento| {
-        if let RunEvent::Exit = evento {
+    app.run(move |app, evento| match evento {
+        // Se cerró la última ventana (destruir a la bandeja): la app sigue
+        // viva (`code: None` → `prevent_exit`). Si la salida fue pedida con
+        // `app.exit(n)`/`restart` (`code: Some(_)`), se deja salir.
+        RunEvent::ExitRequested { code, api, .. } => {
+            if debe_prevenir_salida(code) {
+                api.prevent_exit();
+            }
+        }
+        RunEvent::Exit => {
             if let Some(estado) = app.try_state::<Estado>() {
                 // Primero el atajo, para que no restaure mientras se cierra.
                 estado.detener_atajo();
@@ -324,5 +371,6 @@ pub fn run() {
             #[cfg(windows)]
             instancia.detener();
         }
+        _ => {}
     });
 }

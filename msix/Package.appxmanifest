@@ -9,7 +9,7 @@
   <Identity
       Name="Mag6.ResLaunch"
       Publisher="CN=0851281A-4CBC-4C16-83B9-58ACDA4B9FA3"
-      Version="1.0.0.0"
+      Version="1.1.0.0"
       ProcessorArchitecture="x64" />
 
   <Properties>
