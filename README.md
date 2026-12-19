@@ -1,32 +1,27 @@
 # ResLaunch
 
-Aplicación de escritorio para Windows (Tauri 2 + React) que cambia la resolución de un monitor de forma **temporal** (p. ej. a 1440x1080 estirado), abre un juego y, cuando el juego se cierra, restaura el modo original.
+**ResLaunch** cambia la resolución de un monitor de forma **temporal** (por ejemplo a 1440x1080 estirado), abre tu juego y, cuando lo cierras, restaura la resolución de siempre. Está pensado para juegos que se ven mejor en 4:3 estirado (shooters, peleas) sin tener que cambiar la resolución de Windows a mano cada vez.
 
-## Estado
+Es una aplicación de escritorio para Windows 10/11 (Tauri 2 + React).
 
-**En desarrollo.** Lo que ya funciona:
+## Instalar
 
-- Lista los monitores ("Pantalla 1" es siempre el principal) y sus modos. Si Windows da el nombre del monitor (el que viene en su EDID, p. ej. "AOC 24G2"), también se ve el modelo. Muchas pantallas de laptop y monitores genéricos no lo traen y salen sin modelo.
-- Aplica un modo y lo restaura. Antes de cambiar nada guarda el modo original en `sesion.json`.
-- **JUGAR:** aplica el perfil del juego, abre el exe (o su launcher, por ejemplo Steam) y vigila el proceso. Cuando el juego se cierra, restaura la pantalla sola. Si el juego no aparece en 120 s, también restaura.
-- **Juegos de Steam sin escribir el proceso:** si el programa es `steam.exe` con `-applaunch <id>` y dejas el proceso a vigilar vacío, ResLaunch encuentra solo el juego mirando los `.exe` de su carpeta instalada, aunque el launcher se cierre al arrancar. Así no hace falta saber el nombre del `.exe` del juego.
-- **DETENER:** restaura la pantalla sin cerrar el juego.
-- Al arrancar, si quedó una sesión vieja (la app se cerró o la mataron), la limpia o restaura.
-- Si el monitor de la sesión ya no existe (cambió el driver o se desconectó), restaura en el principal.
-- **Biblioteca de juegos:** agregar, editar y borrar juegos desde la app (con el diálogo de Windows para elegir el `.exe`). Se guardan en `games.json` (ver más abajo).
-- **Agregar fácil (NOOB) o completo (PRO):** el editor tiene un interruptor **NOOB / PRO**. En NOOB se elige el juego de la lista de Steam (con su portada) o con **BUSCAR .EXE**, y la pantalla se deja en **ESTIRADA 4:3** o **NORMAL**, sin escribir rutas, argumentos ni procesos. En PRO están todos los campos, más **DETECTAR** para elegir el proceso a vigilar de entre las ventanas abiertas. El interruptor solo cambia qué se ve: los dos editan el mismo juego y la app recuerda cuál usaste la última vez.
-- No se puede editar ni borrar el juego que se está jugando (`JUEGO_EN_USO`).
-- **PROBAR PERFIL** desde el editor: aplica el modo elegido para verlo antes de jugar; se vuelve atrás con **RESTAURAR**.
-- Barra de sesión debajo del encabezado (en el editor solo aparece si tiene algo que decir), con confirmaciones para no dejar el juego "cortado".
-- **Atajo de emergencia `Ctrl+Alt+Shift+R`:** restaura la pantalla desde cualquier lado (también dentro de un juego en pantalla completa), sin preguntar y sin cerrar el juego.
-- **Ícono en la bandeja del sistema**, siempre. Durante una sesión de juego, la X oculta la ventana en la bandeja en vez de cerrar la app.
-- Si `sesion.json` está dañado, la app vuelve la pantalla al modo de Windows en lugar de quedarse trabada (ver más abajo).
-- **Portadas:** cada juego puede tener una imagen PNG, JPG o WebP de hasta 2 MB, que se elige desde el editor y se ve en la biblioteca (ver [Portadas](#portadas)).
-- Ícono propio de la app (ventana, `.exe` y bandeja).
-- Aspecto tipo terminal, rojo sobre negro, con la letra JetBrains Mono incluida en la app (solo los caracteres latinos; lo demás sale de Cascadia Mono o Consolas). De fondo, en todas las pantallas, cae una lluvia de caracteres que se puede apagar.
+Lo normal es usar el **instalador** (`.exe`):
 
-Comandos del backend: `listar_monitores`, `listar_modos`, `aplicar_modo`, `restaurar`, `estado_sesion`, `estado_atajo`, `listar_juegos`, `guardar_juego`, `borrar_juego`, `elegir_exe`, `elegir_imagen`, `poner_portada`, `quitar_portada`, `leer_portada`, `listar_juegos_steam`, `leer_portada_steam`, `poner_portada_steam`, `listar_ventanas`, `jugar`, `detener`, `estado_inicio`, `poner_inicio` y `salir`.
-Eventos: `sesion-iniciada`, `juego-detectado`, `juego-cerrado`, `modo-restaurado`, `error` y `salir-solicitado`.
+- Haz doble clic en el instalador y sigue los pasos. Está en español, se instala **solo para tu usuario** y **no pide permisos de administrador**.
+- Queda en tu carpeta de usuario (`%LOCALAPPDATA%\ResLaunch`), no en `Archivos de programa`, y crea accesos directos en el menú Inicio y en el escritorio.
+- Para **desinstalarla**, abre **Configuración → Aplicaciones → Aplicaciones instaladas**, busca **ResLaunch** y elige **Desinstalar** (también puedes buscar "Agregar o quitar programas" en el menú Inicio).
+- Al desinstalar, **tus juegos y tus portadas se conservan**: se guardan aparte de la app, en `%APPDATA%\com.reslaunch.app\`. Si vuelves a instalar ResLaunch, siguen ahí.
+
+ResLaunch también está en la **Microsoft Store**; desde ahí se instala y se actualiza sola.
+
+## Cómo funciona
+
+1. **Agrega tu juego** (modo **NOOB**): elígelo de la lista de tu biblioteca de **Steam** o, si no está ahí, con **BUSCAR .EXE**.
+2. **Elige la pantalla**: **ESTIRADA 4:3** (por ejemplo 1440x1080) o **NORMAL** (deja tu resolución actual).
+3. **Dale a JUGAR**: ResLaunch cambia la resolución y abre el juego.
+4. **Juega** normalmente.
+5. **Al cerrar el juego, la pantalla vuelve sola** a como estaba.
 
 ## Requisitos
 
@@ -36,7 +31,7 @@ Eventos: `sesion-iniciada`, `juego-detectado`, `juego-cerrado`, `modo-restaurado
 - WebView2 (viene con Windows 11).
 
 ```powershell
-npm install
+npm ci
 ```
 
 ## Cómo correrla
@@ -140,6 +135,8 @@ npm run tauri icon app-icon.png
 
 Escribe los íconos en `src-tauri\icons\` (`icon.ico` es el del `.exe`, la ventana y la bandeja). Las carpetas `android\` e `ios\` que también crea no se usan y se pueden borrar. La próxima compilación toma el ícono nuevo sola.
 
+Las variantes por escala y *targetsize* para la Microsoft Store (`Square44x44Logo.scale-*`, `Square150x150Logo.scale-*`, `StoreLogo.scale-*` y las `targetsize-*`) también están en `src-tauri\icons\` y salen de `app-icon.png`.
+
 ## `sesion.json`
 
 Lo escribe la app cuando aplica un modo o abre un juego (el modo original, el aplicado y, cuando aparece el juego, su `pid`) y lo borra al restaurar. No hace falta tocarlo.
@@ -231,7 +228,7 @@ El ícono de ResLaunch está siempre en la bandeja (junto al reloj; puede estar 
 4. **Monitor**: `\\.\DISPLAY1 · Principal (modelo)` (lo normal) o `\\.\DISPLAYn · Secundario (modelo)`; sin el paréntesis si Windows no da el modelo. Debajo se ve el modo actual. Si el perfil apunta a un monitor que no está conectado, aparece como "No conectado" y se conserva.
 5. **Modo**: viene preseleccionado el mismo que en NOOB (**ESTIRADA 4:3** de tu pantalla —p. ej. 1440x1080— o, si no existe, el modo actual), pero puedes elegir cualquier otro de la lista. Si una resolución no aparece, hay que crearla como resolución personalizada en el panel de tu tarjeta gráfica.
 
-En los dos, **PROBAR PERFIL** (opcional) aplica el modo ahora para verlo; cuando termines, dale **RESTAURAR** en la barra. Si el programa no existe, el error aparece al **GUARDAR**, junto al campo.
+En los dos, **PROBAR PERFIL** (opcional) aplica el modo ahora para verlo; cuando termines, pulsa **RESTAURAR** en la barra. Si el programa no existe, el error aparece al **GUARDAR**, junto al campo.
 
 > **Riot (Valorant, LoL):** si el programa es el cliente de Riot (`RiotClientServices.exe`), ResLaunch avisa que hay que darle JUGAR dentro del cliente de Riot en los primeros 120 s, o la pantalla se restaura sola.
 
@@ -246,6 +243,22 @@ Ejemplo en PRO con un juego de Steam (Brawlhalla) —en NOOB alcanza con elegirl
 | Modo | 1440x1080 @ 144Hz |
 
 El número de `-applaunch` es el id de la app en Steam (sale en la URL de su página en la tienda). Al ser un juego de Steam, el proceso a vigilar puede quedar vacío: ResLaunch lo detecta solo por la carpeta del juego.
+
+### Juegos de Riot (Valorant, League of Legends)
+
+Los juegos de Riot se abren a través del cliente de Riot, así que el programa es siempre el mismo y lo que cambia son los argumentos. Para **Valorant**:
+
+| Campo | Valor |
+|---|---|
+| Programa | `C:\Riot Games\Riot Client\RiotClientServices.exe` |
+| Argumentos | `--launch-product=valorant --launch-patchline=live` |
+| Proceso a vigilar | `VALORANT-Win64-Shipping.exe` |
+| Monitor | `\\.\DISPLAY1 · Principal` |
+| Modo | el que quieras (por ejemplo 1440x1080) |
+
+Para otros juegos de Riot (como League of Legends) usa el mismo programa y cambia `--launch-product` por el del juego; si no sabes el nombre del proceso a vigilar, déjalo y usa **DETECTAR** con el juego ya abierto.
+
+Importante: después de **GUARDAR**, cuando le des **JUGAR** en ResLaunch se abre el cliente de Riot. Tienes que pulsar **JUGAR dentro del cliente de Riot en los primeros 120 segundos**; si no lo haces, ResLaunch da por hecho que no vas a jugar y restaura la pantalla solo.
 
 ## Iniciar con Windows
 
