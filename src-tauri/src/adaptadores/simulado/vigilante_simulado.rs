@@ -48,6 +48,7 @@ struct Estado {
     llamadas_foto: usize,
     pids_consultados: Vec<u32>,
     fallar_foto: bool,
+    fallar_lista: bool,
 }
 
 impl VigilanteSimulado {
@@ -116,6 +117,12 @@ impl VigilanteSimulado {
         bloquear(&self.estado).fallar_foto = fallar;
     }
 
+    /// Con `true`, `buscar` y `sigue_vivo` devuelven `None` (lista fallida),
+    /// para el camino por nombre (como `forzar_fallo_foto` para el de carpeta).
+    pub fn forzar_fallo_lista(&self, fallar: bool) {
+        bloquear(&self.estado).fallar_lista = fallar;
+    }
+
     /// Pids por los que se preguntó en `sigue_vivo`, sin repetir seguidos.
     pub fn pids_consultados(&self) -> Vec<u32> {
         let mut pids = bloquear(&self.estado).pids_consultados.clone();
@@ -153,26 +160,36 @@ impl Estado {
 }
 
 impl Vigilante for VigilanteSimulado {
-    fn buscar(&self, nombre: &str) -> Option<u32> {
+    fn buscar(&self, nombre: &str) -> Option<Option<u32>> {
         let mut estado = self.entrar();
         estado.llamadas_buscar += 1;
+        if estado.fallar_lista {
+            return None;
+        }
         let intento = estado.intento;
-        estado
-            .vidas(nombre)
-            .iter()
-            .find(|v| v.viva_en(intento))
-            .map(|v| v.pid)
+        Some(
+            estado
+                .vidas(nombre)
+                .iter()
+                .find(|v| v.viva_en(intento))
+                .map(|v| v.pid),
+        )
     }
 
-    fn sigue_vivo(&self, pid: u32, nombre: &str) -> bool {
+    fn sigue_vivo(&self, pid: u32, nombre: &str) -> Option<bool> {
         let mut estado = self.entrar();
         estado.llamadas_sigue_vivo += 1;
+        if estado.fallar_lista {
+            return None;
+        }
         estado.pids_consultados.push(pid);
         let intento = estado.intento;
-        estado
-            .vidas(nombre)
-            .iter()
-            .any(|v| v.pid == pid && v.viva_en(intento))
+        Some(
+            estado
+                .vidas(nombre)
+                .iter()
+                .any(|v| v.pid == pid && v.viva_en(intento)),
+        )
     }
 
     fn foto(&self) -> Option<Vec<(u32, String)>> {
@@ -202,23 +219,36 @@ mod tests {
     fn aparece_y_muere_por_intentos_sin_importar_mayusculas() {
         let v = VigilanteSimulado::new();
         v.programar("Demo.exe", vec![Vida::new(7, 2, Some(4))]);
-        assert_eq!(v.buscar("DEMO.EXE"), None); // intento 1
-        assert_eq!(v.buscar("demo.exe"), Some(7)); // 2
-        assert!(v.sigue_vivo(7, "demo.exe")); // 3
-        assert!(!v.sigue_vivo(7, "demo.exe")); // 4
-        assert!(!v.sigue_vivo(8, "demo.exe"));
+        assert_eq!(v.buscar("DEMO.EXE"), Some(None)); // intento 1: no está
+        assert_eq!(v.buscar("demo.exe"), Some(Some(7))); // 2: está
+        assert_eq!(v.sigue_vivo(7, "demo.exe"), Some(true)); // 3
+        assert_eq!(v.sigue_vivo(7, "demo.exe"), Some(false)); // 4
+        assert_eq!(v.sigue_vivo(8, "demo.exe"), Some(false));
         assert_eq!(v.llamadas(), (2, 3));
 
         v.reiniciar();
-        assert_eq!(v.buscar("demo.exe"), None);
-        assert_eq!(v.buscar("demo.exe"), Some(7));
+        assert_eq!(v.buscar("demo.exe"), Some(None));
+        assert_eq!(v.buscar("demo.exe"), Some(Some(7)));
     }
 
     #[test]
     fn sin_programa_nunca_aparece() {
         let v = VigilanteSimulado::new();
-        assert_eq!(v.buscar("demo.exe"), None);
-        assert!(!v.sigue_vivo(1, "demo.exe"));
+        assert_eq!(v.buscar("demo.exe"), Some(None));
+        assert_eq!(v.sigue_vivo(1, "demo.exe"), Some(false));
+    }
+
+    #[test]
+    fn fallar_lista_devuelve_none_en_buscar_y_sigue_vivo() {
+        let v = VigilanteSimulado::new();
+        v.programar("demo.exe", vec![Vida::new(7, 1, None)]);
+        v.forzar_fallo_lista(true);
+        assert_eq!(v.buscar("demo.exe"), None, "la lista falló");
+        assert_eq!(v.sigue_vivo(7, "demo.exe"), None, "la lista falló");
+        // Al volver a leer bien, el proceso sigue ahí.
+        v.forzar_fallo_lista(false);
+        assert_eq!(v.buscar("demo.exe"), Some(Some(7)));
+        assert_eq!(v.sigue_vivo(7, "demo.exe"), Some(true));
     }
 
     #[test]
